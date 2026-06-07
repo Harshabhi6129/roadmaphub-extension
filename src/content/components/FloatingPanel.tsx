@@ -14,6 +14,151 @@ interface FloatingPanelProps {
   onClose: () => void;
 }
 
+// ========== Quiz types (matches worker response) ==========
+
+interface QuizQuestion {
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+}
+
+interface QuizData {
+  questions: QuizQuestion[];
+}
+
+// ========== Inline Quiz Panel ==========
+
+function QuizPanel({ topic, onDone }: { topic: TopicMetadata; onDone: (score: number, total: number) => void }) {
+  const [quiz, setQuiz] = useState<QuizData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [currentQ, setCurrentQ] = useState(0);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [score, setScore] = useState(0);
+  const [finished, setFinished] = useState(false);
+
+  useEffect(() => {
+    chrome.runtime.sendMessage(
+      { type: MSG.GENERATE_QUIZ, payload: { topicName: topic.topicName, roadmapDomain: topic.roadmapDomain } },
+      (resp: { success: boolean; quiz?: QuizData; error?: string }) => {
+        setLoading(false);
+        if (resp?.success && resp.quiz) {
+          setQuiz(resp.quiz);
+        } else {
+          setError(resp?.error || "Could not generate quiz. Try again later.");
+        }
+      }
+    );
+  }, []);
+
+  if (loading) return (
+    <div style={{ padding: "24px", textAlign: "center", color: "#94a3b8" }}>
+      ⏳ Generating quiz…
+    </div>
+  );
+
+  if (error) return (
+    <div style={{ padding: "24px", color: "#fca5a5", fontSize: "13px" }}>{error}</div>
+  );
+
+  if (!quiz) return null;
+
+  const q = quiz.questions[currentQ];
+  const total = quiz.questions.length;
+
+  if (finished) {
+    const pct = Math.round((score / total) * 100);
+    return (
+      <div style={{ padding: "24px", textAlign: "center" }}>
+        <div style={{ fontSize: "36px", marginBottom: "12px" }}>
+          {pct >= 60 ? "🎉" : "📚"}
+        </div>
+        <p style={{ fontSize: "18px", fontWeight: 700, color: "#fff" }}>
+          {score}/{total} correct ({pct}%)
+        </p>
+        {pct < 60 && (
+          <p style={{ fontSize: "12px", color: "#94a3b8", marginTop: "8px" }}>
+            This topic is scheduled for an earlier review to help reinforce it.
+          </p>
+        )}
+        <button
+          onClick={() => onDone(score, total)}
+          style={{ marginTop: "16px", background: "#334155", color: "#e2e8f0", border: "none", borderRadius: "8px", padding: "8px 20px", cursor: "pointer" }}
+        >
+          Done
+        </button>
+      </div>
+    );
+  }
+
+  const handleSelect = (idx: number) => {
+    if (selected !== null) return;
+    setSelected(idx);
+    if (idx === q.correctIndex) setScore((s) => s + 1);
+  };
+
+  const handleNext = () => {
+    if (currentQ < total - 1) {
+      setCurrentQ((c) => c + 1);
+      setSelected(null);
+    } else {
+      setFinished(true);
+    }
+  };
+
+  const optionColor = (idx: number): React.CSSProperties => {
+    if (selected === null) return { background: "#1e293b", border: "1px solid #475569" };
+    if (idx === q.correctIndex) return { background: "rgba(22,101,52,0.4)", border: "1px solid #16a34a" };
+    if (idx === selected) return { background: "rgba(127,29,29,0.4)", border: "1px solid #dc2626" };
+    return { background: "#1e293b", border: "1px solid #475569" };
+  };
+
+  return (
+    <div style={{ padding: "16px 20px" }}>
+      <p style={{ fontSize: "10px", color: "#64748b", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "8px" }}>
+        Question {currentQ + 1} of {total}
+      </p>
+      <p style={{ fontSize: "14px", color: "#e2e8f0", fontWeight: 600, marginBottom: "16px", lineHeight: 1.5 }}>
+        {q.question}
+      </p>
+      <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+        {q.options.map((opt, idx) => (
+          <button
+            key={idx}
+            onClick={() => handleSelect(idx)}
+            style={{
+              ...optionColor(idx),
+              color: "#e2e8f0",
+              borderRadius: "8px",
+              padding: "10px 12px",
+              fontSize: "13px",
+              textAlign: "left",
+              cursor: selected !== null ? "default" : "pointer",
+              transition: "all 0.15s",
+            }}
+          >
+            {opt}
+          </button>
+        ))}
+      </div>
+      {selected !== null && (
+        <div style={{ marginTop: "12px" }}>
+          <p style={{ fontSize: "12px", color: "#94a3b8", lineHeight: 1.5 }}>
+            💡 {q.explanation}
+          </p>
+          <button
+            onClick={handleNext}
+            style={{ marginTop: "12px", background: "#2563eb", color: "#fff", border: "none", borderRadius: "8px", padding: "8px 16px", fontSize: "13px", fontWeight: 600, cursor: "pointer" }}
+          >
+            {currentQ < total - 1 ? "Next →" : "See Results"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const resourceBadgeColors: Record<string, { bg: string; color: string }> = {
   article: { bg: "#1e3a5f", color: "#93c5fd" },
   video: { bg: "#4c1d2e", color: "#f9a8d4" },
@@ -326,6 +471,7 @@ export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
   const [isQueued, setIsQueued] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [linkedInCopied, setLinkedInCopied] = useState(false);
+  const [showQuiz, setShowQuiz] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -529,6 +675,30 @@ export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
   }
 
   if (status === "success") {
+    if (showQuiz) {
+      return (
+        <div style={S.shell(position)}>
+          <TopBar onClose={onClose} />
+          <div style={{ overflowY: "auto" as const, flex: 1 }}>
+            <QuizPanel
+              topic={topic}
+              onDone={(score, total) => {
+                setShowQuiz(false);
+                // If score < 60%, tighten SR interval
+                if (score / total < 0.6) {
+                  const cardId = `${topic.roadmapSlug}:${topic.topicSlug}`;
+                  chrome.runtime.sendMessage({
+                    type: "TIGHTEN_SR",
+                    payload: { cardId },
+                  });
+                }
+              }}
+            />
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div style={S.shell(position)}>
         <TopBar onClose={onClose} />
@@ -551,6 +721,19 @@ export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
             >
               View on GitHub →
             </a>
+          )}
+          {!isQueued && settings.aiEnabled && (
+            <button
+              onClick={() => setShowQuiz(true)}
+              style={{
+                display: "flex", alignItems: "center", gap: "6px",
+                background: "#7c3aed", color: "#fff", border: "none",
+                borderRadius: "6px", fontSize: "13px", fontWeight: 600,
+                padding: "8px 16px", cursor: "pointer",
+              }}
+            >
+              🧠 Test Your Knowledge
+            </button>
           )}
           {!isQueued && (
             <button onClick={handleCopyLinkedIn} style={S.shareBtn}>

@@ -1,4 +1,4 @@
-import { GEMINI_API_URL, EXTENSION_SECRET } from "@/lib/constants";
+import { GEMINI_API_URL, GEMINI_QUIZ_URL, EXTENSION_SECRET } from "@/lib/constants";
 import type { AIEnhanceRequest, AIEnhanceResponse, TopicResource } from "@/lib/types";
 
 /** Max characters allowed for user-supplied fields before they are truncated */
@@ -95,6 +95,52 @@ function parseAIResponse(text: string): AIEnhanceResponse {
       tags: [],
     };
   }
+}
+
+// ========== Quiz generation ==========
+
+export interface QuizQuestion {
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface QuizData {
+  questions: QuizQuestion[];
+}
+
+/**
+ * Generate a multiple-choice quiz for a topic via the Worker proxy.
+ * simplified = true generates only 2 questions (for leech assist).
+ */
+export async function generateQuiz(
+  topicName: string,
+  roadmapDomain: string,
+  summary?: string,
+  keyConcepts?: string[],
+  simplified = false
+): Promise<QuizData> {
+  const resp = await fetch(GEMINI_QUIZ_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Extension-Secret": EXTENSION_SECRET,
+    },
+    body: JSON.stringify({ topicName, roadmapDomain, summary, keyConcepts, simplified }),
+  });
+
+  if (!resp.ok) {
+    const errBody = await resp.json().catch(() => ({}));
+    throw new Error(`Quiz generation failed (${resp.status}): ${(errBody as any)?.error || resp.statusText}`);
+  }
+
+  const data = await resp.json() as QuizData;
+  if (!Array.isArray(data.questions) || data.questions.length === 0) {
+    throw new Error("Received empty quiz from AI.");
+  }
+
+  return data;
 }
 
 /**

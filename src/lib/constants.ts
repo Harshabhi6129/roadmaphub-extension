@@ -13,6 +13,7 @@ export const WORKER_BASE_URL = import.meta.env.VITE_WORKER_BASE_URL || "";
 export const EXTENSION_SECRET = import.meta.env.VITE_EXTENSION_SECRET || "";
 
 export const GEMINI_API_URL = `${WORKER_BASE_URL}/gemini/enhance`;
+export const GEMINI_QUIZ_URL = `${WORKER_BASE_URL}/gemini/quiz`;
 
 /** Message types between content script <-> background worker */
 export const MSG = {

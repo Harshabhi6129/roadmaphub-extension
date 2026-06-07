@@ -31,7 +31,7 @@ import {
 } from "./github";
 import * as commitQueue from "./commitQueue";
 import type { CommitJob } from "./commitQueue";
-import { enhanceWithAI, buildMarkdown } from "./ai";
+import { enhanceWithAI, buildMarkdown, generateQuiz } from "./ai";
 import { setupAlarms } from "./alarms";
 import {
   syncProgressFromPage,
@@ -44,7 +44,7 @@ import { getOfficialTopicCount } from "@/lib/roadmapData";
 import { getSettings, saveSettings } from "@/lib/settings";
 import { getStreakData, recordCommitForStreak } from "@/lib/streakStore";
 import { setupTokenHealthAlarm, clearHealthWarning, checkTokenHealth } from "./tokenHealth";
-import { createCard as srCreateCard, recordReview, getLeeches_, tightenAfterPoorQuiz, getDueCards } from "@/lib/spacedRepetition";
+import { createCard as srCreateCard, recordReview, tightenAfterPoorQuiz, getDueCards } from "@/lib/spacedRepetition";
 import { slugify } from "@/lib/utils";
 
 setupAlarms();
@@ -155,6 +155,18 @@ chrome.runtime.onMessage.addListener(
         commitQueue.getStatus().then(sendResponse);
         return true;
 
+      case MSG.GENERATE_QUIZ:
+        generateQuiz(
+          (payload as any).topicName,
+          (payload as any).roadmapDomain,
+          (payload as any).summary,
+          (payload as any).keyConcepts,
+          (payload as any).simplified || false
+        )
+          .then((quiz) => sendResponse({ success: true, quiz }))
+          .catch((e: Error) => sendResponse({ success: false, error: e.message }));
+        return true;
+
       case MSG.GET_DUE_REVIEWS:
         getDueCards().then(sendResponse);
         return true;
@@ -184,6 +196,10 @@ chrome.runtime.onMessage.addListener(
 
       case MSG.IMPORT_HISTORICAL_PROGRESS:
         handleImportHistoricalProgress((payload as any).topics, sendResponse);
+        return true;
+
+      case "TIGHTEN_SR":
+        tightenAfterPoorQuiz((payload as any).cardId).then(() => sendResponse({ success: true }));
         return true;
 
       case "DISMISS_COMMIT_FAILURE":
@@ -709,7 +725,21 @@ async function handleLeechDetected(card: import("@/lib/spacedRepetition").Spaced
     message: `"${card.topicName}" is a difficult card. Open the extension to get a re-explanation and simplified quiz.`,
     priority: 1,
   });
+
+  // Generate a simplified 2-question quiz and store it alongside the leech card
+  try {
+    const quiz = await generateQuiz(card.topicName, card.roadmapDomain, undefined, undefined, true);
+    const { [SR_LEECHES_KEY_REF]: leeches = {} } = await chrome.storage.local.get("roadmaphub_sr_leeches");
+    if (leeches[card.id]) {
+      leeches[card.id] = { ...leeches[card.id], assistQuiz: quiz };
+      await chrome.storage.local.set({ roadmaphub_sr_leeches: leeches });
+    }
+  } catch (e) {
+    console.error("[RoadmapHub] Leech quiz generation failed:", e);
+  }
 }
+
+const SR_LEECHES_KEY_REF = "roadmaphub_sr_leeches";
 
 // ========== Roadmap changelog detection ==========
 
