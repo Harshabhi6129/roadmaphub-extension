@@ -441,39 +441,69 @@ function ProgressSection() {
   );
 }
 
-// ========== Export button ==========
+// ========== Export buttons ==========
 
-function ExportButton() {
-  const [exporting, setExporting] = useState(false);
+function ExportButtons() {
+  const [exporting, setExporting] = useState<"notes" | "obsidian" | null>(null);
 
-  const handleExport = () => {
-    setExporting(true);
+  const handleExportNotes = () => {
+    setExporting("notes");
     chrome.runtime.sendMessage(
       { type: MSG.EXPORT_NOTES },
       (resp: { success: boolean; markdown?: string; error?: string }) => {
-        setExporting(false);
+        setExporting(null);
         if (resp?.success && resp.markdown) {
-          const blob = new Blob([resp.markdown], { type: "text/markdown" });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = url;
-          a.download = `roadmaphub-export-${new Date().toISOString().split("T")[0]}.md`;
-          a.click();
-          URL.revokeObjectURL(url);
+          downloadMd(resp.markdown, `roadmaphub-export-${today()}.md`);
+        }
+      }
+    );
+  };
+
+  const handleExportObsidian = () => {
+    setExporting("obsidian");
+    chrome.runtime.sendMessage(
+      { type: MSG.EXPORT_OBSIDIAN },
+      (resp: { success: boolean; markdown?: string; error?: string }) => {
+        setExporting(null);
+        if (resp?.success && resp.markdown) {
+          downloadMd(resp.markdown, `roadmaphub-obsidian-${today()}.md`);
         }
       }
     );
   };
 
   return (
-    <button
-      onClick={handleExport}
-      disabled={exporting}
-      className="w-full flex items-center justify-center gap-2 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 text-gray-200 font-bold py-3 text-xs uppercase tracking-wider transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
-    >
-      {exporting ? "⏳ Exporting..." : "📥 Export Notes (.md)"}
-    </button>
+    <div className="space-y-2">
+      <button
+        onClick={handleExportNotes}
+        disabled={!!exporting}
+        className="w-full flex items-center justify-center gap-2 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 text-gray-200 font-bold py-2.5 text-xs uppercase tracking-wider transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
+      >
+        {exporting === "notes" ? "⏳ Exporting..." : "📥 Export Notes (.md)"}
+      </button>
+      <button
+        onClick={handleExportObsidian}
+        disabled={!!exporting}
+        className="w-full flex items-center justify-center gap-2 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 text-gray-200 font-bold py-2.5 text-xs uppercase tracking-wider transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
+      >
+        {exporting === "obsidian" ? "⏳ Exporting..." : "🧠 Export for Obsidian (.md)"}
+      </button>
+    </div>
   );
+}
+
+function today() {
+  return new Intl.DateTimeFormat("en-CA").format(new Date());
+}
+
+function downloadMd(markdown: string, filename: string) {
+  const blob = new Blob([markdown], { type: "text/markdown" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 // ========== Onboarding banner ==========
@@ -740,7 +770,7 @@ export function PopupApp() {
         {/* Export */}
         {authStatus.isLoggedIn && (
           <section>
-            <ExportButton />
+            <ExportButtons />
           </section>
         )}
 

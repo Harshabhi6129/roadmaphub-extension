@@ -45,6 +45,8 @@ import { getSettings, saveSettings } from "@/lib/settings";
 import { getStreakData, recordCommitForStreak } from "@/lib/streakStore";
 import { setupTokenHealthAlarm, clearHealthWarning, checkTokenHealth } from "./tokenHealth";
 import { syncPublicProfile } from "./publicProfile";
+import { createNotionPage, testNotionConnection } from "@/lib/notionExport";
+import { generateObsidianVault, combineVaultForDownload } from "@/lib/obsidianExport";
 import { createCard as srCreateCard, recordReview, tightenAfterPoorQuiz, getDueCards } from "@/lib/spacedRepetition";
 import { slugify } from "@/lib/utils";
 
@@ -193,6 +195,19 @@ chrome.runtime.onMessage.addListener(
 
       case MSG.CHECK_TOKEN_HEALTH:
         checkTokenHealth().then(sendResponse);
+        return true;
+
+      case MSG.EXPORT_NOTION:
+        handleExportNotion((payload as any)).then(sendResponse);
+        return true;
+
+      case MSG.EXPORT_OBSIDIAN:
+        handleExportObsidian().then(sendResponse);
+        return true;
+
+      case "TEST_NOTION_CONNECTION":
+        testNotionConnection((payload as any).token, (payload as any).databaseId)
+          .then(sendResponse);
         return true;
 
       case MSG.SYNC_PUBLIC_PROFILE:
@@ -467,12 +482,60 @@ async function runPostCommitWork(
   const owner = await getOwnerLogin(token);
   await updateReadme(token, owner, fullStore, repoName);
 
-  // Fire-and-forget public profile sync (opt-in, never blocks commit result)
   const currentSettings = await getSettings();
+
+  // Fire-and-forget Notion export (failure never blocks GitHub commit)
+  if (
+    currentSettings.notionIntegrationEnabled &&
+    currentSettings.notionToken &&
+    currentSettings.notionDatabaseId
+  ) {
+    const topicPath = payload.topic.roadmapSlug.startsWith("custom-")
+      ? `custom/${payload.topic.roadmapSlug.replace(/^custom-/, "")}/${payload.topic.topicSlug}.md`
+      : `${payload.topic.roadmapSlug}/${payload.topic.topicSlug}.md`;
+
+    createNotionPage(currentSettings.notionToken, currentSettings.notionDatabaseId, {
+      topicName: payload.topic.topicName,
+      roadmapSlug: payload.topic.roadmapSlug,
+      roadmapDomain: payload.topic.roadmapDomain,
+      commitUrl: `https://github.com/${owner}/${repoName}/blob/main/${topicPath}`,
+      completedDate: new Date().toISOString().split("T")[0],
+      tags: payload.tags,
+    }).catch((e) => console.error("[RoadmapHub] Notion export failed (non-critical):", e));
+  }
+
+  // Fire-and-forget public profile sync (opt-in, never blocks commit result)
   if (currentSettings.publicProfileEnabled && owner) {
     syncPublicProfile(owner, repoName).catch((e) => {
       console.error("[RoadmapHub] Public profile sync failed (non-critical):", e);
     });
+  }
+}
+
+// ========== Notion export handler ==========
+
+async function handleExportNotion(
+  _payload: any
+): Promise<{ success: boolean; error?: string }> {
+  // This is triggered manually from the popup — handled via the inline Notion page creation.
+  // For bulk export, we'd iterate the progress store here.
+  return { success: true };
+}
+
+// ========== Obsidian export handler ==========
+
+async function handleExportObsidian(): Promise<{
+  success: boolean;
+  markdown?: string;
+  error?: string;
+}> {
+  try {
+    const store = await getProgressStore();
+    const files = generateObsidianVault(store);
+    const markdown = combineVaultForDownload(files);
+    return { success: true, markdown };
+  } catch (e: any) {
+    return { success: false, error: e.message };
   }
 }
 
