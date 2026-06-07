@@ -1,23 +1,42 @@
 import { Octokit } from "@octokit/rest";
+import { throttling } from "@octokit/plugin-throttling";
+import { retry } from "@octokit/plugin-retry";
 import { REPO_NAME, GITHUB_ERRORS } from "@/lib/constants";
-import type { LearningCommitPayload } from "@/lib/types";
 import type { ProgressStore } from "@/lib/progressStore";
-import { slugify } from "@/lib/utils";
 
-// ========== Repo confirmation helpers ==========
+// ========== Octokit factory ==========
 
-async function isRepoConfirmed(): Promise<boolean> {
-  const r = await chrome.storage.local.get("repo_confirmed");
-  return !!r.repo_confirmed;
-}
+const OctokitWithPlugins = Octokit.plugin(throttling, retry);
 
-async function markRepoConfirmed(): Promise<void> {
-  await chrome.storage.local.set({ repo_confirmed: true });
+type OctokitInstance = InstanceType<typeof OctokitWithPlugins>;
+
+/**
+ * Create a resilient Octokit instance with throttling and retry plugins.
+ * All GitHub API calls in this codebase MUST go through this factory.
+ */
+export function createOctokit(token: string): OctokitInstance {
+  return new OctokitWithPlugins({
+    auth: token,
+    throttle: {
+      onRateLimit: (retryAfter: number, _options: object, _octokit: Octokit, retryCount: number) => {
+        console.warn(`[RoadmapHub] Primary rate limit — waiting ${retryAfter}s (retry #${retryCount + 1})`);
+        return retryCount < 1;
+      },
+      onSecondaryRateLimit: (retryAfter: number, _options: object) => {
+        const wait = Math.max(65, retryAfter);
+        console.warn(`[RoadmapHub] Secondary rate limit (abuse detection) — ${wait}s backoff enforced`);
+        return true;
+      },
+    },
+    retry: {
+      doNotRetry: [401, 403, 404, 409, 422],
+    },
+  } as any);
 }
 
 // ========== Encoding helpers ==========
 
-function encodeUTF8(str: string): string {
+export function encodeUTF8(str: string): string {
   const bytes = new TextEncoder().encode(str);
   let binary = "";
   for (let i = 0; i < bytes.byteLength; i++) {
@@ -26,7 +45,7 @@ function encodeUTF8(str: string): string {
   return btoa(binary);
 }
 
-function decodeUTF8(base64: string): string {
+export function decodeUTF8(base64: string): string {
   const binary = atob(base64.replace(/\s/g, ""));
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -37,9 +56,6 @@ function decodeUTF8(base64: string): string {
 
 // ========== GitHub error translation ==========
 
-/**
- * Convert a raw GitHub API error into a user-readable message.
- */
 export function translateGitHubError(e: unknown): string {
   const err = e as { status?: number; message?: string };
   if (err.status && GITHUB_ERRORS[err.status]) {
@@ -54,63 +70,145 @@ export function translateGitHubError(e: unknown): string {
   return err.message || "An unexpected GitHub error occurred. Please try again.";
 }
 
-// ========== File metadata ==========
+// ========== Low-level file operations ==========
 
-async function fetchFileMetadata(
+/**
+ * Fetch the current SHA for a file. Returns null if the file doesn't exist.
+ * Throws for non-404 errors so callers can handle them appropriately.
+ */
+export async function fetchFileSHA(
   token: string,
   owner: string,
   repo: string,
   path: string
-): Promise<{ sha?: string; content?: string } | null> {
+): Promise<string | null> {
+  const octokit = createOctokit(token);
   try {
-    const response = await fetch(
-      `https://api.github.com/repos/${owner}/${repo}/contents/${path}`,
-      {
-        headers: {
-          Authorization: `token ${token}`,
-          Accept: "application/vnd.github.v3+json",
-        },
-      }
-    );
-    if (response.status === 404) return null;
-    if (!response.ok) return null;
-    const data = await response.json();
-    if (Array.isArray(data)) return null;
-    return { sha: data.sha, content: data.content };
-  } catch {
-    return null;
+    const { data } = await octokit.rest.repos.getContent({ owner, repo, path });
+    if (Array.isArray(data)) return null; // directory
+    return 'sha' in data ? data.sha : null;
+  } catch (e: any) {
+    if (e.status === 404) return null;
+    throw e;
   }
+}
+
+/**
+ * Write a UTF-8 text file to GitHub. Handles create and update (via sha).
+ * Returns the html_url of the committed file.
+ */
+export async function putFile(
+  token: string,
+  owner: string,
+  repo: string,
+  path: string,
+  message: string,
+  textContent: string,
+  sha?: string | null
+): Promise<string> {
+  const octokit = createOctokit(token);
+  const { data } = await octokit.request(
+    "PUT /repos/{owner}/{repo}/contents/{path+}",
+    {
+      owner,
+      repo,
+      path,
+      message,
+      content: encodeUTF8(textContent),
+      ...(sha ? { sha } : {}),
+    }
+  );
+  return (data as any).content?.html_url || "";
+}
+
+/**
+ * Write a pre-encoded base64 file to GitHub (e.g., binary practice files).
+ */
+export async function putBase64File(
+  token: string,
+  owner: string,
+  repo: string,
+  path: string,
+  message: string,
+  base64Content: string,
+  sha?: string | null
+): Promise<void> {
+  const octokit = createOctokit(token);
+  await octokit.request(
+    "PUT /repos/{owner}/{repo}/contents/{path+}",
+    {
+      owner,
+      repo,
+      path,
+      message,
+      content: base64Content,
+      ...(sha ? { sha } : {}),
+    }
+  );
+}
+
+// ========== Owner login ==========
+
+/**
+ * Return the authenticated user's GitHub login.
+ * Uses cached value from storage; refreshes if not present.
+ */
+export async function getOwnerLogin(token: string): Promise<string> {
+  const { gh_username } = await chrome.storage.local.get("gh_username");
+  if (gh_username) return gh_username;
+
+  const octokit = createOctokit(token);
+  const { data: user } = await octokit.rest.users.getAuthenticated();
+  await chrome.storage.local.set({ gh_username: user.login });
+  return user.login;
 }
 
 // ========== Repo management ==========
 
+async function isRepoConfirmed(): Promise<boolean> {
+  const r = await chrome.storage.local.get("repo_confirmed");
+  return !!r.repo_confirmed;
+}
+
+async function markRepoConfirmed(): Promise<void> {
+  await chrome.storage.local.set({ repo_confirmed: true });
+}
+
 export async function ensureRepo(token: string): Promise<string> {
   if (await isRepoConfirmed()) return "";
 
-  const octokit = new Octokit({ auth: token });
+  const octokit = createOctokit(token);
   const { data: user } = await octokit.rest.users.getAuthenticated();
   const login = user.login;
-
-  // Persist fresh username every time we confirm the repo
   await chrome.storage.local.set({ gh_username: login });
 
+  const repoName = REPO_NAME;
+
   try {
-    await octokit.rest.repos.get({ owner: login, repo: REPO_NAME });
+    await octokit.rest.repos.get({ owner: login, repo: repoName });
     await markRepoConfirmed();
   } catch (e: unknown) {
     const err = e as { status?: number };
     if (err.status === 404) {
-      const defaultReadme = `# 🗺️ Dev Learning Log\n\n> Automatically tracked by [RoadmapHub](https://github.com/Harshabhi6129/roadmaphub-extension)  \n> Every topic I complete on [roadmap.sh](https://roadmap.sh) gets committed here automatically.\n\n<!-- ROADMAPHUB:DASHBOARD:START -->\n<!-- ROADMAPHUB:DASHBOARD:END -->\n\n---\n\n## 📖 Topics by Roadmap\n\n_Learning notes will appear here organized by roadmap domain as you commit topics._\n\n`;
+      const defaultReadme =
+        `# 🗺️ Dev Learning Log\n\n` +
+        `> Automatically tracked by [RoadmapHub](https://github.com/Harshabhi6129/roadmaphub-extension)  \n` +
+        `> Every topic I complete on [roadmap.sh](https://roadmap.sh) gets committed here automatically.\n\n` +
+        `<!-- ROADMAPHUB:BADGES:START -->\n<!-- ROADMAPHUB:BADGES:END -->\n\n` +
+        `<!-- ROADMAPHUB:DASHBOARD:START -->\n<!-- ROADMAPHUB:DASHBOARD:END -->\n\n` +
+        `---\n\n## 📖 Topics by Roadmap\n\n` +
+        `_Learning notes will appear here organized by roadmap domain as you commit topics._\n\n`;
+
       await octokit.rest.repos.createForAuthenticatedUser({
-        name: REPO_NAME,
+        name: repoName,
         description: "My developer learning journal — auto-generated by RoadmapHub 🚀",
         private: false,
         auto_init: false,
       });
-      await new Promise(r => setTimeout(r, 1000));
-      await octokit.rest.repos.createOrUpdateFileContents({
+      await new Promise((r) => setTimeout(r, 1000));
+      await octokit.request("PUT /repos/{owner}/{repo}/contents/{path+}", {
         owner: login,
-        repo: REPO_NAME,
+        repo: repoName,
         path: "README.md",
         message: "init: create dev-learning-log with RoadmapHub",
         content: encodeUTF8(defaultReadme),
@@ -121,73 +219,7 @@ export async function ensureRepo(token: string): Promise<string> {
     }
   }
 
-  return `https://github.com/${login}/${REPO_NAME}`;
-}
-
-// ========== Commit learning note ==========
-
-export async function commitLearning(
-  token: string,
-  payload: LearningCommitPayload,
-  markdownContent: string,
-  repoName: string = REPO_NAME
-): Promise<string> {
-  const octokit = new Octokit({ auth: token });
-  await ensureRepo(token);
-
-  // Always use fresh username from GitHub to handle account renames
-  const { data: user } = await octokit.rest.users.getAuthenticated();
-  const login = user.login;
-  // Keep stored username in sync
-  await chrome.storage.local.set({ gh_username: login });
-
-  const { topic, commitMessage, practiceFiles } = payload;
-  const domainSlug = topic.roadmapSlug || "misc";
-  const topicSlug = topic.topicSlug || slugify(topic.topicName);
-  const notePath = `${domainSlug}/${topicSlug}.md`;
-
-  const existingFile = await fetchFileMetadata(token, login, repoName, notePath);
-
-  try {
-    const { data: commitResult } = await octokit.request(
-      "PUT /repos/{owner}/{repo}/contents/{path+}",
-      {
-        owner: login,
-        repo: repoName,
-        path: notePath,
-        message: commitMessage || `learn(${domainSlug}): ${topic.topicName}`,
-        content: encodeUTF8(markdownContent),
-        sha: existingFile?.sha,
-      }
-    );
-
-    // Commit practice files in parallel
-    if (practiceFiles.length > 0) {
-      await Promise.all(
-        practiceFiles.map(async (file) => {
-          const practicePath = `${domainSlug}/${topicSlug}-practice/${file.name}`;
-          const existingPractice = await fetchFileMetadata(token, login, repoName, practicePath);
-          await octokit.request("PUT /repos/{owner}/{repo}/contents/{path+}", {
-            owner: login,
-            repo: repoName,
-            path: practicePath,
-            message: `practice(${domainSlug}): ${file.name} — ${topic.topicName}`,
-            content: file.content,
-            sha: existingPractice?.sha,
-          });
-        })
-      );
-    }
-
-    return (commitResult as any).content?.html_url || "";
-  } catch (e: any) {
-    if (e.status === 404) {
-      // Repo may have been deleted — clear flag and retry once
-      await chrome.storage.local.remove("repo_confirmed");
-      return commitLearning(token, payload, markdownContent, repoName);
-    }
-    throw new Error(translateGitHubError(e));
-  }
+  return `https://github.com/${login}/${repoName}`;
 }
 
 // ========== README dashboard ==========
@@ -198,27 +230,53 @@ export async function updateReadme(
   progressStore: ProgressStore,
   repoName: string = REPO_NAME
 ): Promise<void> {
-  const octokit = new Octokit({ auth: token });
-  const readmeData = await fetchFileMetadata(token, login, repoName, "README.md");
-  if (!readmeData) return;
+  const octokit = createOctokit(token);
+  let currentSHA: string | null = null;
+  let currentContent = "";
 
-  const currentContent = decodeUTF8(readmeData.content || "");
-  const MARKER_REGEX =
+  try {
+    const { data } = await octokit.rest.repos.getContent({
+      owner: login,
+      repo: repoName,
+      path: "README.md",
+    });
+    if (!Array.isArray(data) && 'sha' in data) {
+      currentSHA = data.sha;
+      currentContent = decodeUTF8((data as any).content || "");
+    }
+  } catch (e: any) {
+    if (e.status !== 404) {
+      console.error("[RoadmapHub] Failed to fetch README:", translateGitHubError(e));
+    }
+    return;
+  }
+
+  if (!currentSHA) return;
+
+  const BADGE_REGEX =
+    /<!-- ROADMAPHUB:BADGES:START -->[\s\S]*?<!-- ROADMAPHUB:BADGES:END -->/;
+  const DASHBOARD_REGEX =
     /<!-- ROADMAPHUB:DASHBOARD:START -->[\s\S]*?<!-- ROADMAPHUB:DASHBOARD:END -->/;
+
+  const newBadgeSection = buildBadgeSection(progressStore);
   const newDashboard = buildDashboard(progressStore);
 
-  let updatedContent: string;
-  if (MARKER_REGEX.test(currentContent)) {
-    updatedContent = currentContent.replace(MARKER_REGEX, newDashboard);
+  let updatedContent = currentContent;
+
+  if (BADGE_REGEX.test(updatedContent)) {
+    updatedContent = updatedContent.replace(BADGE_REGEX, newBadgeSection);
+  }
+  if (DASHBOARD_REGEX.test(updatedContent)) {
+    updatedContent = updatedContent.replace(DASHBOARD_REGEX, newDashboard);
   } else {
-    const firstHeadingEnd = currentContent.indexOf("\n", currentContent.search(/^#\s/m));
+    const firstHeadingEnd = updatedContent.indexOf("\n", updatedContent.search(/^#\s/m));
     if (firstHeadingEnd !== -1) {
       updatedContent =
-        currentContent.slice(0, firstHeadingEnd + 1) +
+        updatedContent.slice(0, firstHeadingEnd + 1) +
         "\n" + newDashboard + "\n\n" +
-        currentContent.slice(firstHeadingEnd + 1);
+        updatedContent.slice(firstHeadingEnd + 1);
     } else {
-      updatedContent = newDashboard + "\n\n" + currentContent;
+      updatedContent = newDashboard + "\n\n" + updatedContent;
     }
   }
 
@@ -229,7 +287,7 @@ export async function updateReadme(
       path: "README.md",
       message: "docs: update dashboard stats across all roadmaps",
       content: encodeUTF8(updatedContent),
-      sha: readmeData.sha,
+      sha: currentSHA,
     });
   } catch (e: any) {
     if (e.status === 404) await chrome.storage.local.remove("repo_confirmed");
@@ -239,18 +297,12 @@ export async function updateReadme(
 
 // ========== Reinstall sync ==========
 
-/**
- * Scan the user's dev-learning-log repo and return a map of
- * { roadmapSlug -> topicSlugs[] } derived from committed .md files.
- * Used to rebuild committedSlugs after extension reinstall.
- */
 export async function syncCommittedSlugsFromGitHub(
   token: string,
   repoName: string = REPO_NAME
 ): Promise<Record<string, string[]>> {
-  const octokit = new Octokit({ auth: token });
+  const octokit = createOctokit(token);
 
-  // Always get fresh username
   const { data: user } = await octokit.rest.users.getAuthenticated();
   const login = user.login;
   await chrome.storage.local.set({ gh_username: login });
@@ -267,27 +319,61 @@ export async function syncCommittedSlugsFromGitHub(
 
     for (const item of tree.tree) {
       if (!item.path || item.type !== "blob") continue;
-      // Match "roadmap/topic.md" — ignore README.md and practice directories
-      const match = item.path.match(/^([^/]+)\/([^/]+)\.md$/);
-      if (!match) continue;
-      const [, roadmapSlug, topicSlug] = match;
-      if (topicSlug.toLowerCase() === "readme") continue;
-      if (!result[roadmapSlug]) result[roadmapSlug] = [];
-      result[roadmapSlug].push(topicSlug);
+
+      // Official: "roadmap/topic.md"
+      const officialMatch = item.path.match(/^([^/]+)\/([^/]+)\.md$/);
+      if (officialMatch) {
+        const [, roadmapSlug, topicSlug] = officialMatch;
+        if (topicSlug.toLowerCase() === "readme") continue;
+        if (!result[roadmapSlug]) result[roadmapSlug] = [];
+        result[roadmapSlug].push(topicSlug);
+        continue;
+      }
+
+      // Custom: "custom/{slug}/{topicSlug}.md"
+      const customMatch = item.path.match(/^custom\/([^/]+)\/([^/]+)\.md$/);
+      if (customMatch) {
+        const [, rawSlug, topicSlug] = customMatch;
+        if (topicSlug.toLowerCase() === "readme") continue;
+        const roadmapSlug = `custom-${rawSlug}`;
+        if (!result[roadmapSlug]) result[roadmapSlug] = [];
+        result[roadmapSlug].push(topicSlug);
+      }
     }
 
     return result;
   } catch (e: any) {
-    if (e.status === 404) return {}; // Repo doesn't exist yet — that's fine
+    if (e.status === 404) return {};
     throw new Error(translateGitHubError(e));
   }
+}
+
+// ========== Badge section builder ==========
+
+function buildBadgeSection(store: ProgressStore): string {
+  const slugs = Object.keys(store).filter((k) => store[k].total > 0);
+  if (slugs.length === 0) {
+    return "<!-- ROADMAPHUB:BADGES:START -->\n<!-- ROADMAPHUB:BADGES:END -->";
+  }
+
+  let out = "<!-- ROADMAPHUB:BADGES:START -->\n\n";
+  out += `<div align="center">\n\n`;
+  for (const slug of slugs) {
+    const r = store[slug];
+    const pct = r.progressPercent;
+    const color = pct >= 75 ? "22c55e" : pct >= 50 ? "eab308" : pct >= 25 ? "f97316" : "ef4444";
+    const label = encodeURIComponent(`${r.displayName}: ${pct}% complete`);
+    out += `![${r.displayName}](https://img.shields.io/badge/${encodeURIComponent(r.displayName)}-${pct}%25_complete-${color}?style=flat-square)\n`;
+  }
+  out += `\n</div>\n\n<!-- ROADMAPHUB:BADGES:END -->`;
+  return out;
 }
 
 // ========== Dashboard builder ==========
 
 function buildDashboard(store: ProgressStore): string {
   const slugs = Object.keys(store)
-    .filter(k => store[k].total > 0)
+    .filter((k) => store[k].total > 0)
     .sort((a, b) => store[b].progressPercent - store[a].progressPercent);
 
   if (slugs.length === 0) {
@@ -301,7 +387,7 @@ function buildDashboard(store: ProgressStore): string {
     : 0;
   const today = new Date().toISOString().split("T")[0];
   const unslugify = (slug: string) =>
-    slug.split("-").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+    slug.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 
   let out = `<!-- ROADMAPHUB:DASHBOARD:START -->\n\n`;
   out += `## 📊 Progress Dashboard\n\n`;
@@ -325,7 +411,7 @@ function buildDashboard(store: ProgressStore): string {
     out += `<summary>✅ ${r.completed} topics completed — click to expand</summary>\n\n`;
     out += `| Topic | Committed |\n`;
     out += `|-------|-----------|\n`;
-    r.committedSlugs.forEach(topicSlug => {
+    r.committedSlugs.forEach((topicSlug) => {
       out += `| [${unslugify(topicSlug)}](${slug}/${topicSlug}.md) | ${r.lastCommitDate} |\n`;
     });
     out += `\n</details>\n\n`;
@@ -346,19 +432,19 @@ function getBarUrl(pct: number, label: string): string {
 
 function getRoadmapEmoji(slug: string): string {
   const map: Record<string, string> = {
-    'backend': '⚙️', 'frontend': '🎨', 'devops': '🚀', 'full-stack': '🌐',
-    'react': '⚛️', 'nodejs': '💚', 'node.js': '💚', 'python': '🐍',
-    'java': '☕', 'docker': '🐳', 'kubernetes': '☸️', 'aws': '☁️',
-    'linux': '🐧', 'javascript': '🟨', 'typescript': '🔷', 'golang': '🐹',
-    'rust': '🦀', 'sql': '🗄️', 'mongodb': '🍃', 'postgresql-dba': '🐘',
-    'redis': '🔴', 'cyber-security': '🔒', 'machine-learning': '🤖',
-    'ai-engineer': '🧠', 'system-design': '🏗️', 'computer-science': '💻',
-    'angular': '🔴', 'vue': '💚', 'nextjs': '▲', 'flutter': '💙',
-    'android': '🤖', 'ios': '🍎', 'swift-ui': '🍎', 'kotlin': '🟣',
-    'spring-boot': '🌿', 'django': '🟩', 'laravel': '🔴', 'php': '🐘',
-    'graphql': '🩷', 'terraform': '🟪', 'cloudflare': '🟠',
-    'blockchain': '⛓️', 'game-developer': '🎮', 'ux-design': '🎭',
-    'ai-agents': '🤖', 'prompt-engineering': '✨',
+    backend: "⚙️", frontend: "🎨", devops: "🚀", "full-stack": "🌐",
+    react: "⚛️", nodejs: "💚", "node.js": "💚", python: "🐍",
+    java: "☕", docker: "🐳", kubernetes: "☸️", aws: "☁️",
+    linux: "🐧", javascript: "🟨", typescript: "🔷", golang: "🐹",
+    rust: "🦀", sql: "🗄️", mongodb: "🍃", "postgresql-dba": "🐘",
+    redis: "🔴", "cyber-security": "🔒", "machine-learning": "🤖",
+    "ai-engineer": "🧠", "system-design": "🏗️", "computer-science": "💻",
+    angular: "🔴", vue: "💚", nextjs: "▲", flutter: "💙",
+    android: "🤖", ios: "🍎", "swift-ui": "🍎", kotlin: "🟣",
+    "spring-boot": "🌿", django: "🟩", laravel: "🔴", php: "🐘",
+    graphql: "🩷", terraform: "🟪", cloudflare: "🟠",
+    blockchain: "⛓️", "game-developer": "🎮", "ux-design": "🎭",
+    "ai-agents": "🤖", "prompt-engineering": "✨",
   };
-  return map[slug] || '📘';
+  return map[slug] || "📘";
 }

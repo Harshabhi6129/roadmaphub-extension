@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { extractTopicMetadata, extractAllCompletedTopics } from "./extractors";
+import { extractTopicMetadata, extractAllCompletedTopics, parseRoadmapUrl } from "./extractors";
 import { FloatingPanel } from "./components/FloatingPanel";
 import type { TopicMetadata } from "@/lib/types";
 import { MSG } from "@/lib/constants";
@@ -12,6 +12,7 @@ const PANEL_CONTAINER_ID = "roadmaphub-floating-panel";
 
 let panelRoot: ReturnType<typeof createRoot> | null = null;
 let pendingTopicMetadata: TopicMetadata | null = null;
+let keepalivePort: chrome.runtime.Port | null = null;
 
 function formatDomainName(slug: string): string {
   return slug
@@ -23,9 +24,22 @@ function formatDomainName(slug: string): string {
 // ========== Progress sync ==========
 
 function syncPageProgress() {
-  const slug = window.location.pathname.split("/").filter(Boolean)[0];
-  if (!slug || slug.length < 2) return;
+  const { roadmapSlug, roadmapDomain, isCustom } = parseRoadmapUrl();
+  if (!roadmapSlug || roadmapSlug.length < 2) return;
 
+  // Check customRoadmapSupport setting for /r/ paths
+  if (isCustom) {
+    chrome.runtime.sendMessage({ type: MSG.GET_SETTINGS }, (settings: any) => {
+      if (!settings?.customRoadmapSupport) return;
+      doSync(roadmapSlug, roadmapDomain);
+    });
+    return;
+  }
+
+  doSync(roadmapSlug, roadmapDomain);
+}
+
+function doSync(slug: string, displayName: string) {
   const bodyText = document.body.innerText || "";
   const match = bodyText.match(/(\d+)\s+of\s+(\d+)\s+Done/i);
   if (!match) return;
@@ -36,7 +50,7 @@ function syncPageProgress() {
 
   chrome.runtime.sendMessage({
     type: MSG.SYNC_PROGRESS,
-    payload: { slug, completed, total, displayName: formatDomainName(slug) },
+    payload: { slug, completed, total, displayName },
   });
 
   // Check if topic count changed (changelog detection)
@@ -81,9 +95,15 @@ function showPanel(topic: TopicMetadata) {
     destroyPanel();
   }
 
-  // FIX: Persist pending topic to session storage BEFORE rendering the panel.
-  // This eliminates the race condition where navigation between session.set
-  // and render completion could lose the topic state.
+  // Keep the service worker alive while the panel is open.
+  // An active port connection prevents the SW from being killed for up to 5 minutes,
+  // ensuring commit messages sent after a long note-taking session are handled correctly.
+  keepalivePort = chrome.runtime.connect({ name: "panel-keepalive" });
+  keepalivePort.onDisconnect.addListener(() => {
+    keepalivePort = null;
+  });
+
+  // Persist pending topic to session storage BEFORE rendering the panel.
   chrome.storage.session.set({ pending_topic: topic }).then(() => {
     const container = document.createElement("div");
     container.id = PANEL_CONTAINER_ID;
@@ -112,6 +132,11 @@ function showPanel(topic: TopicMetadata) {
 }
 
 function destroyPanel() {
+  // Close the keepalive port when the panel closes
+  if (keepalivePort) {
+    keepalivePort.disconnect();
+    keepalivePort = null;
+  }
   if (panelRoot) {
     panelRoot.unmount();
     panelRoot = null;

@@ -3,7 +3,6 @@ import type { ExtensionSettings } from "./settings";
 
 /** Shared types used across content, background, and popup scripts */
 
-/** A single categorized resource link from roadmap.sh */
 export interface TopicResource {
   /** e.g. "article", "video", "course", "official", "book" */
   type: string;
@@ -12,27 +11,16 @@ export interface TopicResource {
 }
 
 export interface TopicMetadata {
-  /** e.g. "ACID", "Caching" */
   topicName: string;
-  /** The URL slug of the roadmap, e.g. "backend", "frontend", "devops" */
   roadmapSlug: string;
-  /** Human-readable roadmap name, e.g. "Backend" */
   roadmapDomain: string;
-  /** The roadmap.sh node ID from data-node-id, e.g. "qSAdfaGUfn8mtmDjHJi3z" */
   nodeId: string;
-  /** The topic slug derived from the node, e.g. "acid" */
   topicSlug: string;
-  /** Description paragraph from the topic modal */
   description: string;
-  /** Categorized resource links extracted from the topic modal */
   resources: TopicResource[];
-  /** Current page URL */
   pageUrl: string;
-  /** Total number of topics in the current roadmap */
   totalTopics: number;
-  /** Number of topics already completed on the page */
   completedTopics: number;
-  /** Progress percentage scraped from the page */
   progressPercent: number;
 }
 
@@ -70,7 +58,6 @@ export interface AuthStatus {
   avatarUrl?: string;
 }
 
-/** Result of a bulk commit operation */
 export interface BulkCommitResult {
   committed: number;
   skipped: number;
@@ -78,13 +65,25 @@ export interface BulkCommitResult {
   topicNames: string[];
 }
 
-/** Roadmap changelog check result */
 export interface ChangelogCheckResult {
   slug: string;
   previousCount: number;
   currentCount: number;
   hasNewTopics: boolean;
   newTopicsCount: number;
+}
+
+export interface CommitQueueStatus {
+  pendingCount: number;
+  activeJobId: string | null;
+  permanentFailures: Array<{
+    id: string;
+    topicName: string;
+    error: string;
+    failedAt: number;
+  }>;
+  lastSuccessTimestamp: number;
+  lastSuccessTopicName: string;
 }
 
 /**
@@ -104,7 +103,18 @@ export type TypedExtensionMessage =
   | { type: typeof MSG.SAVE_SETTINGS; payload: Partial<ExtensionSettings> }
   | { type: typeof MSG.GET_STREAK; payload?: never }
   | { type: typeof MSG.EXPORT_NOTES; payload?: never }
-  | { type: typeof MSG.CHECK_ROADMAP_UPDATES; payload: { slug: string; currentCount: number } };
+  | { type: typeof MSG.CHECK_ROADMAP_UPDATES; payload: { slug: string; currentCount: number } }
+  | { type: typeof MSG.SYNC_PUBLIC_PROFILE; payload?: never }
+  | { type: typeof MSG.GET_DUE_REVIEWS; payload?: never }
+  | { type: typeof MSG.RECORD_REVIEW; payload: { cardId: string; quality: number } }
+  | { type: typeof MSG.GENERATE_QUIZ; payload: { topicName: string; roadmapDomain: string; summary?: string; keyConcepts?: string[] } }
+  | { type: typeof MSG.EXPORT_NOTION; payload?: never }
+  | { type: typeof MSG.EXPORT_OBSIDIAN; payload?: never }
+  | { type: typeof MSG.GET_SHARE_CONTENT; payload: { topic: TopicMetadata; commitUrl: string; progressPercent: number } }
+  | { type: typeof MSG.CHECK_TOKEN_HEALTH; payload?: never }
+  | { type: typeof MSG.FORCE_SYNC_REPO; payload?: never }
+  | { type: typeof MSG.GET_COMMIT_QUEUE_STATUS; payload?: never }
+  | { type: typeof MSG.IMPORT_HISTORICAL_PROGRESS; payload: { topics: TopicMetadata[] } };
 
 /** Re-export for convenience */
 export type { ExtensionSettings };

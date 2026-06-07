@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import type {
   TopicMetadata,
   TopicResource,
@@ -307,6 +307,7 @@ function isValidUrl(raw: string): boolean {
 
 export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
   const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<ExtensionSettings>(DEFAULT_SETTINGS);
   const [authStatus, setAuthStatus] = useState<AuthStatus>({ isLoggedIn: false });
   const [isAlreadyCommitted, setIsAlreadyCommitted] = useState(false);
   const [description, setDescription] = useState(topic.description);
@@ -332,6 +333,7 @@ export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
     // Load settings (for panel position, AI toggle, commit format)
     chrome.runtime.sendMessage({ type: MSG.GET_SETTINGS }, (s: ExtensionSettings) => {
       if (cancelled || !s) return;
+      settingsRef.current = s;
       setSettings(s);
       // Re-apply commit message format from settings
       const action = isAlreadyCommitted ? "update" : "learn";
@@ -358,9 +360,10 @@ export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
         if (cancelled || !resp) return;
         if (resp.exists) {
           setIsAlreadyCommitted(true);
+          // Use settingsRef to get the loaded format (avoids DEFAULT_SETTINGS bug)
           setCommitMessage(
             formatCommitMessage(
-              DEFAULT_SETTINGS.commitMessageFormat,
+              settingsRef.current.commitMessageFormat,
               "update",
               topic.roadmapSlug,
               topic.topicName

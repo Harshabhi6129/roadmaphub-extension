@@ -47,6 +47,33 @@ export const MSG = {
 
   // Changelog detection
   CHECK_ROADMAP_UPDATES: "CHECK_ROADMAP_UPDATES",
+
+  // Public profile
+  SYNC_PUBLIC_PROFILE: "SYNC_PUBLIC_PROFILE",
+
+  // Spaced Repetition
+  GET_DUE_REVIEWS: "GET_DUE_REVIEWS",
+  RECORD_REVIEW: "RECORD_REVIEW",
+
+  // AI Quiz
+  GENERATE_QUIZ: "GENERATE_QUIZ",
+
+  // Integrations
+  EXPORT_NOTION: "EXPORT_NOTION",
+  EXPORT_OBSIDIAN: "EXPORT_OBSIDIAN",
+
+  // Share sheet
+  GET_SHARE_CONTENT: "GET_SHARE_CONTENT",
+
+  // Token health
+  CHECK_TOKEN_HEALTH: "CHECK_TOKEN_HEALTH",
+
+  // Commit queue management
+  FORCE_SYNC_REPO: "FORCE_SYNC_REPO",
+  GET_COMMIT_QUEUE_STATUS: "GET_COMMIT_QUEUE_STATUS",
+
+  // Historical import
+  IMPORT_HISTORICAL_PROGRESS: "IMPORT_HISTORICAL_PROGRESS",
 } as const;
 
 /** Human-readable error messages for GitHub API responses */

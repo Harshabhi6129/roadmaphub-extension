@@ -7,6 +7,9 @@ interface CountCache {
 }
 
 export async function getOfficialTopicCount(slug: string, token?: string): Promise<number | null> {
+  // Custom roadmaps (prefixed with "custom-") have no entry in kamranahmedse/developer-roadmap
+  if (slug.startsWith("custom-")) return null;
+
   // Check cache first
   const cached = await chrome.storage.local.get([CACHE_KEY]);
   const cache: CountCache = cached[CACHE_KEY] || { counts: {}, fetchedAt: 0 };

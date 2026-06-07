@@ -12,10 +12,37 @@ export interface ExtensionSettings {
   panelPosition: 'left' | 'right';
   /**
    * Custom markdown template for notes.
-   * Tokens: {topic}, {roadmap}, {date}, {description}, {resources}, {notes}
    * Empty string means use the built-in template.
    */
   noteTemplate: string;
+
+  // ===== Spaced Repetition =====
+  spacedRepetitionEnabled: boolean;
+  srsDailyReviewCap: number;
+
+  // ===== Streak =====
+  weekendFreezeEnabled: boolean;
+
+  // ===== Notion Integration =====
+  notionIntegrationEnabled: boolean;
+  notionToken: string;
+  notionDatabaseId: string;
+
+  // ===== Public Profile =====
+  publicProfileEnabled: boolean;
+  publicProfileUsername: string;
+
+  // ===== Social Sharing =====
+  autoSharePlatform: 'none' | 'linkedin' | 'twitter' | 'both';
+
+  // ===== Custom Roadmap =====
+  customRoadmapSupport: boolean;
+
+  // ===== Historical Import =====
+  historicalImportDone: boolean;
+
+  // ===== Token Health =====
+  tokenHealthLastChecked: string;
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
@@ -24,6 +51,26 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   aiEnabled: true,
   panelPosition: 'right',
   noteTemplate: '',
+
+  spacedRepetitionEnabled: true,
+  srsDailyReviewCap: 20,
+
+  weekendFreezeEnabled: true,
+
+  notionIntegrationEnabled: false,
+  notionToken: '',
+  notionDatabaseId: '',
+
+  publicProfileEnabled: false,
+  publicProfileUsername: '',
+
+  autoSharePlatform: 'none',
+
+  customRoadmapSupport: true,
+
+  historicalImportDone: false,
+
+  tokenHealthLastChecked: '',
 };
 
 const SETTINGS_KEY = 'roadmaphub_settings';

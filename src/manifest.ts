@@ -21,7 +21,7 @@ export default defineManifest({
     page: "src/options/index.html",
     open_in_tab: true,
   },
-  permissions: ["storage", "activeTab", "scripting", "identity", "alarms", "tabs"],
+  permissions: ["storage", "activeTab", "scripting", "identity", "alarms", "tabs", "notifications"],
   host_permissions: [
     "https://roadmap.sh/*",
     "https://api.github.com/*",

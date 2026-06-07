@@ -1,12 +1,53 @@
 import type { TopicMetadata, TopicResource } from "@/lib/types";
 import { slugify } from "@/lib/utils";
 
+// ========== URL parsing ==========
+
+export interface RoadmapUrlInfo {
+  /** Slug used as GitHub directory name — prefixed with "custom-" for custom roadmaps */
+  roadmapSlug: string;
+  /** Human-readable name */
+  roadmapDomain: string;
+  isCustom: boolean;
+}
+
+/**
+ * Parse the current URL to determine roadmap type and slug.
+ *
+ * Official roadmaps: /backend, /frontend, /devops, etc.
+ * Custom roadmaps:   /r/:slug  or  /r?id=UUID
+ */
+export function parseRoadmapUrl(): RoadmapUrlInfo {
+  const { pathname, search } = window.location;
+  const parts = pathname.split("/").filter(Boolean);
+
+  if (parts[0] === "r") {
+    // Custom roadmap
+    const rawSlug = parts[1] || new URLSearchParams(search).get("id") || "unknown";
+    const roadmapSlug = `custom-${slugify(rawSlug)}`;
+    const displayName = extractCustomRoadmapTitle() || formatDomain(rawSlug);
+    return { roadmapSlug, roadmapDomain: displayName, isCustom: true };
+  }
+
+  const rawSlug = parts[0] || "unknown";
+  return { roadmapSlug: rawSlug, roadmapDomain: formatDomain(rawSlug), isCustom: false };
+}
+
+/** Extract the title from a custom roadmap's <h1>. */
+function extractCustomRoadmapTitle(): string {
+  const h1 = document.querySelector("h1");
+  const text = h1?.textContent?.trim();
+  if (text && text.length > 0 && text.length < 100) return text;
+  return "";
+}
+
+// ========== Topic metadata extraction ==========
+
 /**
  * Extract metadata from the currently open roadmap.sh topic modal.
  */
 export function extractTopicMetadata(): TopicMetadata | null {
-  const pathParts = window.location.pathname.split("/").filter(Boolean);
-  const roadmapSlug = pathParts[0] || "unknown";
+  const { roadmapSlug, roadmapDomain, isCustom } = parseRoadmapUrl();
 
   const modal = findTopicModal();
   if (!modal) {
@@ -35,7 +76,7 @@ export function extractTopicMetadata(): TopicMetadata | null {
   return {
     topicName,
     roadmapSlug,
-    roadmapDomain: formatDomain(roadmapSlug),
+    roadmapDomain,
     nodeId,
     topicSlug,
     description,
@@ -49,18 +90,14 @@ export function extractTopicMetadata(): TopicMetadata | null {
 
 /**
  * Extract all completed topics from the current roadmap page for bulk commit.
- * Looks for SVG nodes that roadmap.sh marks as done (green/checked).
- * Falls back to page-text-based detection.
  */
 export function extractAllCompletedTopics(): TopicMetadata[] {
-  const pathParts = window.location.pathname.split("/").filter(Boolean);
-  const roadmapSlug = pathParts[0] || "unknown";
-  const roadmapDomain = formatDomain(roadmapSlug);
+  const { roadmapSlug, roadmapDomain } = parseRoadmapUrl();
   const progress = scrapedProgress();
   const topics: TopicMetadata[] = [];
   const seen = new Set<string>();
 
-  // Strategy 1: Look for SVG nodes with a "done" data attribute
+  // Strategy 1: SVG nodes with explicit done attribute
   const doneNodes = document.querySelectorAll(
     'g[data-node-id][data-done="true"], g[data-node-id][data-status="done"], g[data-node-id].done'
   );
@@ -87,8 +124,7 @@ export function extractAllCompletedTopics(): TopicMetadata[] {
     });
   }
 
-  // Strategy 2: Look for nodes with a green fill that indicates completion
-  // roadmap.sh uses specific fill colors for completed nodes
+  // Strategy 2: Green-filled SVG nodes
   if (topics.length === 0) {
     const allNodes = document.querySelectorAll("g[data-node-id]");
     for (const node of Array.from(allNodes)) {
@@ -101,16 +137,14 @@ export function extractAllCompletedTopics(): TopicMetadata[] {
         "";
       if (!title || seen.has(nodeId)) continue;
 
-      // Check if any child rect/path has a green-ish fill
       const shapes = nodeEl.querySelectorAll("rect, path, circle");
       let isDone = false;
       for (const shape of Array.from(shapes)) {
         const fill = shape.getAttribute("fill") || "";
         const style = (shape as HTMLElement).style?.fill || "";
         const color = fill || style;
-        // Common "done" colors in roadmap.sh: green variants
         if (
-          color.startsWith("#5b") || // #5bc4af etc.
+          color.startsWith("#5b") ||
           color.startsWith("#4c") ||
           color === "green" ||
           color.includes("rgb(91") ||
@@ -145,13 +179,11 @@ export function extractAllCompletedTopics(): TopicMetadata[] {
 // ========== Internal helpers ==========
 
 function findTopicModal(): Element | null {
-  // 1. Explicit test IDs
   const testIdModal = document.querySelector(
     '[data-testid="topic-detail"], [data-testid="resource-modal"]'
   );
   if (testIdModal) return testIdModal;
 
-  // 2. Standard roadmap.sh side-panel
   const fixedSidePanel = document.querySelector("div.fixed.top-0.right-0");
   if (fixedSidePanel && fixedSidePanel.querySelector("h1")) {
     const text = fixedSidePanel.textContent?.toLowerCase() || "";
@@ -160,7 +192,6 @@ function findTopicModal(): Element | null {
     }
   }
 
-  // 3. Any visible dialog with a topic-like structure
   const modals = document.querySelectorAll(
     '[role="dialog"], [aria-modal="true"], div.fixed.inset-0'
   );
@@ -245,16 +276,17 @@ function getActiveNodeInfo(topicTitle: string): { nodeId: string; topicSlug: str
 
 export function scrapedProgress(): { completed: number; total: number; percent: number } {
   const bodyText = document.body.innerText;
+  // Case-insensitive: matches "X of Y Done", "X of Y done", etc.
   const match = bodyText.match(/(\d+)\s+of\s+(\d+)\s+Done/i);
 
   if (match) {
     const completed = parseInt(match[1], 10);
     const total = parseInt(match[2], 10);
-    if (!isNaN(completed) && !isNaN(total)) {
+    if (!isNaN(completed) && !isNaN(total) && total > 0) {
       return {
         completed,
         total,
-        percent: total > 0 ? Math.round((completed / total) * 100) : 0,
+        percent: Math.round((completed / total) * 100),
       };
     }
   }

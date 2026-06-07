@@ -1,17 +1,8 @@
 /**
  * Background Service Worker — the brain of RoadmapHub.
  *
- * Handles:
- *  - GitHub OAuth via chrome.identity.launchWebAuthFlow
- *  - Message routing from content script and popup
- *  - AI enhancement orchestration
- *  - GitHub commit orchestration
- *  - Reinstall recovery (GitHub sync)
- *  - Bulk commit
- *  - Settings management
- *  - Streak tracking
- *  - Notes export
- *  - Roadmap changelog detection
+ * Message routing, GitHub OAuth, and orchestration.
+ * All GitHub file writes go through commitQueue — never call putFile directly.
  */
 import {
   MSG,
@@ -29,16 +20,18 @@ import type {
   TopicMetadata,
   BulkCommitResult,
   ChangelogCheckResult,
+  CommitQueueStatus,
 } from "@/lib/types";
 import {
   ensureRepo,
-  commitLearning,
   updateReadme,
   syncCommittedSlugsFromGitHub,
   translateGitHubError,
+  getOwnerLogin,
 } from "./github";
+import * as commitQueue from "./commitQueue";
+import type { CommitJob } from "./commitQueue";
 import { enhanceWithAI, buildMarkdown } from "./ai";
-import { addToQueue } from "./queue";
 import { setupAlarms } from "./alarms";
 import {
   syncProgressFromPage,
@@ -50,14 +43,46 @@ import {
 import { getOfficialTopicCount } from "@/lib/roadmapData";
 import { getSettings, saveSettings } from "@/lib/settings";
 import { getStreakData, recordCommitForStreak } from "@/lib/streakStore";
+import { slugify } from "@/lib/utils";
 
 setupAlarms();
+
+// Keep the service worker alive while a panel port is connected
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === "panel-keepalive") {
+    // Port keeps SW alive for up to 5 minutes; clean up is automatic on disconnect
+    port.onDisconnect.addListener(() => {
+      console.debug("[RoadmapHub] Panel keepalive port disconnected");
+    });
+  }
+});
+
+// ========== Commit rate limiter ==========
+// Prevents a rapid-fire loop from burning the user's GitHub API quota.
+
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const RATE_LIMIT_MAX = 30;
+const commitTimestamps: number[] = [];
+
+function checkRateLimit(): { allowed: boolean; resetAt?: Date } {
+  const now = Date.now();
+  // Evict timestamps older than the window
+  while (commitTimestamps.length > 0 && now - commitTimestamps[0] > RATE_LIMIT_WINDOW_MS) {
+    commitTimestamps.shift();
+  }
+  if (commitTimestamps.length >= RATE_LIMIT_MAX) {
+    const resetAt = new Date(commitTimestamps[0] + RATE_LIMIT_WINDOW_MS);
+    return { allowed: false, resetAt };
+  }
+  commitTimestamps.push(now);
+  return { allowed: true };
+}
 
 // ========== Message listener ==========
 
 chrome.runtime.onMessage.addListener(
   (message: TypedExtensionMessage, _sender, sendResponse) => {
-    const { type, payload } = message;
+    const { type, payload } = message as any;
 
     switch (type) {
       case MSG.GET_AUTH_STATUS:
@@ -114,6 +139,21 @@ chrome.runtime.onMessage.addListener(
 
       case MSG.CHECK_ROADMAP_UPDATES:
         handleCheckRoadmapUpdates(payload).then(sendResponse);
+        return true;
+
+      case MSG.GET_COMMIT_QUEUE_STATUS:
+        commitQueue.getStatus().then(sendResponse);
+        return true;
+
+      case MSG.FORCE_SYNC_REPO:
+        commitQueue
+          .flush()
+          .then(() => sendResponse({ success: true }))
+          .catch((e: Error) => sendResponse({ success: false, error: e.message }));
+        return true;
+
+      case "DISMISS_COMMIT_FAILURE":
+        commitQueue.dismissFailure((payload as any).id).then(() => sendResponse({ success: true }));
         return true;
     }
   }
@@ -192,7 +232,10 @@ async function handleOAuthLogin(): Promise<{ success: boolean; error?: string }>
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!userResp.ok) {
-      return { success: false, error: "Connected to GitHub but could not load your profile. Try signing in again." };
+      return {
+        success: false,
+        error: "Connected to GitHub but could not load your profile. Try signing in again.",
+      };
     }
 
     const user = await userResp.json();
@@ -200,12 +243,10 @@ async function handleOAuthLogin(): Promise<{ success: boolean; error?: string }>
       gh_token: accessToken,
       gh_username: user.login,
       gh_avatar: user.avatar_url,
+      token_health_warning: false,
     });
 
-    const settings = await getSettings();
     await ensureRepo(accessToken);
-
-    // Warm the topic count cache and sync any existing repo data in the background
     handleSyncFromGitHub().catch(console.error);
 
     console.log("[RoadmapHub] OAuth complete:", user.login);
@@ -216,7 +257,14 @@ async function handleOAuthLogin(): Promise<{ success: boolean; error?: string }>
 }
 
 async function handleLogout(): Promise<{ success: boolean }> {
-  await chrome.storage.local.remove(["gh_token", "gh_username", "gh_avatar", "repo_confirmed"]);
+  await chrome.storage.local.remove([
+    "gh_token",
+    "gh_username",
+    "gh_avatar",
+    "repo_confirmed",
+    "token_health_warning",
+  ]);
+  chrome.action.setBadgeText({ text: "" });
   return { success: true };
 }
 
@@ -229,7 +277,10 @@ async function handleAIEnhance(
     const data = await enhanceWithAI(payload);
     return { success: true, data };
   } catch (e) {
-    return { success: false, error: (e as Error).message };
+    return {
+      success: false,
+      error: (e as Error).message || "AI enhancement failed. You can still commit without it.",
+    };
   }
 }
 
@@ -240,12 +291,22 @@ async function handleCommit(
   sendResponse: (response?: any) => void
 ): Promise<void> {
   try {
-    const result = await chrome.storage.local.get(["gh_token"]);
-    const token = result.gh_token;
-    if (!token) {
+    const { gh_token } = await chrome.storage.local.get("gh_token");
+    if (!gh_token) {
       sendResponse({
         success: false,
         error: "Not connected to GitHub. Please sign in via the extension popup.",
+      });
+      return;
+    }
+
+    // Rate limit guard
+    const rateCheck = checkRateLimit();
+    if (!rateCheck.allowed) {
+      const resetTime = rateCheck.resetAt!.toLocaleTimeString();
+      sendResponse({
+        success: false,
+        error: `Commit rate limit reached (${RATE_LIMIT_MAX} per hour). Resets at ${resetTime}.`,
       });
       return;
     }
@@ -263,66 +324,70 @@ async function handleCommit(
       payload.tags
     );
 
-    try {
-      const commitWithTimeout = Promise.race([
-        commitLearning(token, payload, markdown, settings.repoName),
-        new Promise<string>((_, reject) =>
-          setTimeout(
-            () => reject(new Error("Commit timed out after 30 seconds. Check your connection and try again.")),
-            30000
-          )
-        ),
-      ]);
+    const job: CommitJob = {
+      id: crypto.randomUUID(),
+      topic: payload.topic,
+      markdownContent: markdown,
+      commitMessage: payload.commitMessage || `learn(${payload.topic.roadmapSlug}): ${payload.topic.topicName}`,
+      practiceFiles: payload.practiceFiles,
+      repoName: settings.repoName,
+      timestamp: Date.now(),
+    };
 
-      const url = await commitWithTimeout;
+    const commitWithTimeout = Promise.race([
+      commitQueue.enqueue(job),
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () => reject(new Error("Commit timed out after 30 seconds. Check your connection and try again.")),
+          30000
+        )
+      ),
+    ]);
 
-      // Respond to UI immediately
-      sendResponse({ success: true, url });
+    const result = await commitWithTimeout;
 
-      // Non-blocking background work
-      (async () => {
-        try {
-          const slug = payload.topic.roadmapSlug;
-          const officialCount = await getOfficialTopicCount(slug, token);
+    sendResponse({
+      success: true,
+      url: result.url || "",
+      queued: result.queued || false,
+    });
 
-          const fullStore = await recordCommit(
-            slug,
-            payload.topic.topicSlug,
-            payload.topic.topicName,
-            `${slug}/${payload.topic.topicSlug}.md`,
-            payload.topic.roadmapDomain,
-            payload.topic.completedTopics,
-            officialCount || payload.topic.totalTopics
-          );
-
-          await recordCommitForStreak();
-
-          const { gh_username } = await chrome.storage.local.get("gh_username");
-          await updateReadme(token, gh_username, fullStore, settings.repoName);
-        } catch (bgErr) {
-          console.error("[RoadmapHub] Background sync failed:", bgErr);
-        }
-      })();
-    } catch (commitError: any) {
-      // Primary commit failed — queue it for offline retry
-      try {
-        await addToQueue(payload, markdown);
-        sendResponse({
-          success: true,
-          url: "",
-          queued: true,
-          error: "You appear to be offline. Your commit has been queued and will be pushed automatically when you reconnect.",
-        });
-      } catch (queueError: any) {
-        sendResponse({
-          success: false,
-          error: commitError.message || "Commit failed. Check your connection and try again.",
-        });
-      }
+    // Non-blocking background work after a successful (or queued) commit
+    if (!result.queued) {
+      runPostCommitWork(gh_token, payload, settings.repoName).catch((err) => {
+        console.error("[RoadmapHub] Post-commit background work failed:", err);
+      });
     }
   } catch (e: any) {
-    sendResponse({ success: false, error: e.message });
+    sendResponse({
+      success: false,
+      error: e.message || "Commit failed. Please try again.",
+    });
   }
+}
+
+async function runPostCommitWork(
+  token: string,
+  payload: LearningCommitPayload,
+  repoName: string
+): Promise<void> {
+  const slug = payload.topic.roadmapSlug;
+  const officialCount = await getOfficialTopicCount(slug, token).catch(() => null);
+
+  const fullStore = await recordCommit(
+    slug,
+    payload.topic.topicSlug,
+    payload.topic.topicName,
+    `${slug}/${payload.topic.topicSlug}.md`,
+    payload.topic.roadmapDomain,
+    payload.topic.completedTopics,
+    officialCount || payload.topic.totalTopics
+  );
+
+  await recordCommitForStreak();
+
+  const owner = await getOwnerLogin(token);
+  await updateReadme(token, owner, fullStore, repoName);
 }
 
 // ========== Progress handler ==========
@@ -341,7 +406,7 @@ async function handleSyncProgress(payload: {
   }
 }
 
-// ========== Topic exists check (with auto reinstall-recovery) ==========
+// ========== Topic exists check ==========
 
 async function handleCheckTopicExists(payload: {
   slug: string;
@@ -350,10 +415,6 @@ async function handleCheckTopicExists(payload: {
   try {
     const store = await getProgressStore();
 
-    // If the store is completely empty (fresh install or reinstall), trigger a
-    // background GitHub sync so committedSlugs are rebuilt. We don't await it
-    // here because we don't want to delay the UI — it will be correct on the
-    // next topic the user opens.
     const totalCommitted = Object.values(store).reduce(
       (sum, r) => sum + (r.committedSlugs?.length || 0),
       0
@@ -405,11 +466,18 @@ async function handleBulkCommit(
   const result: BulkCommitResult = { committed: 0, skipped: 0, failed: 0, topicNames: [] };
 
   for (const topic of topics) {
-    // Skip topics already committed
-    const alreadyCommitted = store[topic.roadmapSlug]?.committedSlugs?.includes(topic.topicSlug);
-    if (alreadyCommitted) {
+    // Skip already committed topics
+    if (store[topic.roadmapSlug]?.committedSlugs?.includes(topic.topicSlug)) {
       result.skipped++;
       continue;
+    }
+
+    // Rate limit guard (applied per-topic in bulk)
+    const rateCheck = checkRateLimit();
+    if (!rateCheck.allowed) {
+      console.warn("[RoadmapHub] Bulk commit paused: rate limit reached.");
+      result.failed += topics.length - result.committed - result.skipped - result.failed;
+      break;
     }
 
     const markdown = buildMarkdown(
@@ -423,17 +491,19 @@ async function handleBulkCommit(
       []
     );
 
-    const payload: LearningCommitPayload = {
+    const job: CommitJob = {
+      id: crypto.randomUUID(),
       topic,
-      notes: "",
-      code: "",
-      tags: [],
+      markdownContent: markdown,
       commitMessage: `learn(${topic.roadmapSlug}): ${topic.topicName}`,
       practiceFiles: [],
+      repoName: settings.repoName,
+      timestamp: Date.now(),
     };
 
     try {
-      await commitLearning(gh_token, payload, markdown, settings.repoName);
+      // enqueue() processes one at a time — safe from SHA races
+      await commitQueue.enqueue(job);
       await recordCommit(
         topic.roadmapSlug,
         topic.topicSlug,
@@ -453,11 +523,10 @@ async function handleBulkCommit(
 
   if (result.committed > 0) {
     await recordCommitForStreak();
-    // Update README after all bulk commits
     try {
       const fullStore = await getProgressStore();
-      const { gh_username } = await chrome.storage.local.get("gh_username");
-      await updateReadme(gh_token, gh_username, fullStore, settings.repoName);
+      const owner = await getOwnerLogin(gh_token);
+      await updateReadme(gh_token, owner, fullStore, settings.repoName);
     } catch (e) {
       console.error("[RoadmapHub] README update after bulk commit failed:", e);
     }
