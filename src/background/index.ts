@@ -43,9 +43,12 @@ import {
 import { getOfficialTopicCount } from "@/lib/roadmapData";
 import { getSettings, saveSettings } from "@/lib/settings";
 import { getStreakData, recordCommitForStreak } from "@/lib/streakStore";
+import { setupTokenHealthAlarm, clearHealthWarning, checkTokenHealth } from "./tokenHealth";
+import { createCard as srCreateCard, recordReview, getLeeches_, tightenAfterPoorQuiz, getDueCards } from "@/lib/spacedRepetition";
 import { slugify } from "@/lib/utils";
 
 setupAlarms();
+setupTokenHealthAlarm();
 
 // Keep the service worker alive while a panel port is connected
 chrome.runtime.onConnect.addListener((port) => {
@@ -145,11 +148,31 @@ chrome.runtime.onMessage.addListener(
         commitQueue.getStatus().then(sendResponse);
         return true;
 
+      case MSG.GET_DUE_REVIEWS:
+        getDueCards().then(sendResponse);
+        return true;
+
+      case MSG.RECORD_REVIEW:
+        recordReview(payload.cardId, payload.quality)
+          .then(async (result) => {
+            if (result.becameLeech) {
+              // Leech detected: fire a simplified quiz generation for re-explanation
+              handleLeechDetected(result.card).catch(console.error);
+            }
+            sendResponse({ success: true, card: result.card, becameLeech: result.becameLeech });
+          })
+          .catch((e: Error) => sendResponse({ success: false, error: e.message }));
+        return true;
+
       case MSG.FORCE_SYNC_REPO:
         commitQueue
           .flush()
           .then(() => sendResponse({ success: true }))
           .catch((e: Error) => sendResponse({ success: false, error: e.message }));
+        return true;
+
+      case MSG.CHECK_TOKEN_HEALTH:
+        checkTokenHealth().then(sendResponse);
         return true;
 
       case "DISMISS_COMMIT_FAILURE":
@@ -243,8 +266,10 @@ async function handleOAuthLogin(): Promise<{ success: boolean; error?: string }>
       gh_token: accessToken,
       gh_username: user.login,
       gh_avatar: user.avatar_url,
-      token_health_warning: false,
     });
+
+    // Clear any existing health warning — new valid token
+    await clearHealthWarning();
 
     await ensureRepo(accessToken);
     handleSyncFromGitHub().catch(console.error);
@@ -374,17 +399,32 @@ async function runPostCommitWork(
   const slug = payload.topic.roadmapSlug;
   const officialCount = await getOfficialTopicCount(slug, token).catch(() => null);
 
+  const topicPath = slug.startsWith("custom-")
+    ? `custom/${slug.replace(/^custom-/, "")}/${payload.topic.topicSlug}.md`
+    : `${slug}/${payload.topic.topicSlug}.md`;
+
   const fullStore = await recordCommit(
     slug,
     payload.topic.topicSlug,
     payload.topic.topicName,
-    `${slug}/${payload.topic.topicSlug}.md`,
+    topicPath,
     payload.topic.roadmapDomain,
     payload.topic.completedTopics,
     officialCount || payload.topic.totalTopics
   );
 
   await recordCommitForStreak();
+
+  // Create spaced repetition card for next-day review
+  const settings = await getSettings();
+  if (settings.spacedRepetitionEnabled) {
+    await srCreateCard(
+      payload.topic.topicName,
+      slug,
+      payload.topic.topicSlug,
+      payload.topic.roadmapDomain
+    ).catch(console.error);
+  }
 
   const owner = await getOwnerLogin(token);
   await updateReadme(token, owner, fullStore, repoName);
@@ -545,6 +585,18 @@ async function handleExportNotes(): Promise<{ success: boolean; markdown?: strin
   } catch (e) {
     return { success: false, error: (e as Error).message };
   }
+}
+
+// ========== Leech handler ==========
+
+async function handleLeechDetected(card: import("@/lib/spacedRepetition").SpacedRepetitionCard): Promise<void> {
+  chrome.notifications.create(`leech-${card.id}-${Date.now()}`, {
+    type: "basic",
+    iconUrl: chrome.runtime.getURL("icons/icon48.png"),
+    title: "RoadmapHub — Topic Needs Extra Attention",
+    message: `"${card.topicName}" is a difficult card. Open the extension to get a re-explanation and simplified quiz.`,
+    priority: 1,
+  });
 }
 
 // ========== Roadmap changelog detection ==========

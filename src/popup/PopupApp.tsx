@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { MSG } from "@/lib/constants";
-import type { AuthStatus, BulkCommitResult } from "@/lib/types";
+import type { AuthStatus, BulkCommitResult, CommitQueueStatus } from "@/lib/types";
 import "@/styles/tailwind.css";
 import type { ProgressStore } from "@/lib/progressStore";
 import type { StreakData } from "@/lib/streakStore";
@@ -51,10 +51,141 @@ function StreakWidget() {
         </div>
       </div>
       <div className="text-right">
-        <p className="text-xs font-bold text-orange-400">{streak.commitDates.length}</p>
+        <p className="text-xs font-bold text-orange-400">
+          {(streak as any).totalLearningDays ?? streak.commitDates.length}
+        </p>
         <p className="text-[10px] text-orange-600">total days</p>
       </div>
     </div>
+  );
+}
+
+// ========== Token health banner ==========
+
+function TokenHealthBanner({ onReconnect }: { onReconnect: () => void }) {
+  const [hasWarning, setHasWarning] = useState(false);
+
+  useEffect(() => {
+    chrome.storage.local.get(["token_health_warning"], (r) => {
+      setHasWarning(!!r.token_health_warning);
+    });
+    const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
+      if ("token_health_warning" in changes) {
+        setHasWarning(!!changes.token_health_warning.newValue);
+      }
+    };
+    chrome.storage.onChanged.addListener(listener);
+    return () => chrome.storage.onChanged.removeListener(listener);
+  }, []);
+
+  if (!hasWarning) return null;
+
+  return (
+    <div className="rounded-xl bg-red-950/40 border border-red-800/60 p-3 flex items-start gap-3">
+      <span className="text-lg">⚠️</span>
+      <div className="flex-1">
+        <p className="text-xs font-bold text-red-300">GitHub connection expired</p>
+        <p className="text-[11px] text-red-400/80 mt-0.5">
+          Your commits are paused. Reconnect to resume auto-tracking.
+        </p>
+        <button
+          onClick={onReconnect}
+          className="mt-2 text-[11px] font-bold text-white bg-red-700 hover:bg-red-600 px-3 py-1 rounded-lg transition-colors"
+        >
+          Reconnect GitHub →
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ========== Queue status section ==========
+
+function QueueStatusSection() {
+  const [status, setStatus] = useState<CommitQueueStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+
+  const refresh = () => {
+    chrome.runtime.sendMessage({ type: MSG.GET_COMMIT_QUEUE_STATUS }, (s: CommitQueueStatus) => {
+      if (s) setStatus(s);
+    });
+  };
+
+  useEffect(() => {
+    refresh();
+    const interval = setInterval(refresh, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+  if (!status) return null;
+
+  const lastSyncRecent =
+    status.lastSuccessTimestamp > 0 &&
+    Date.now() - status.lastSuccessTimestamp < 24 * 60 * 60 * 1000;
+
+  const shouldShow =
+    status.pendingCount > 0 ||
+    status.permanentFailures.length > 0 ||
+    !lastSyncRecent;
+
+  if (!shouldShow) return null;
+
+  const handleForceSync = () => {
+    setSyncing(true);
+    chrome.runtime.sendMessage({ type: MSG.FORCE_SYNC_REPO }, () => {
+      setSyncing(false);
+      refresh();
+    });
+  };
+
+  const handleDismissFailure = (id: string) => {
+    chrome.runtime.sendMessage({ type: "DISMISS_COMMIT_FAILURE", id }, refresh);
+  };
+
+  return (
+    <section className="bg-yellow-950/20 border border-yellow-900/40 rounded-xl p-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <h2 className="text-[10px] font-bold text-yellow-500 uppercase tracking-wider">
+          Queue Status
+        </h2>
+        <button
+          onClick={handleForceSync}
+          disabled={syncing}
+          className="text-[10px] font-bold text-yellow-400 hover:text-yellow-200 disabled:opacity-50 transition-colors"
+        >
+          {syncing ? "Syncing…" : "Force Sync"}
+        </button>
+      </div>
+
+      {status.pendingCount > 0 && (
+        <p className="text-[11px] text-yellow-300/80">
+          {status.pendingCount} commit{status.pendingCount !== 1 ? "s" : ""} pending
+        </p>
+      )}
+
+      {status.lastSuccessTopicName && (
+        <p className="text-[11px] text-gray-500">
+          Last: {status.lastSuccessTopicName}
+          {status.lastSuccessTimestamp > 0 &&
+            ` — ${new Date(status.lastSuccessTimestamp).toLocaleDateString()}`}
+        </p>
+      )}
+
+      {status.permanentFailures.map((f) => (
+        <div key={f.id} className="flex items-start justify-between gap-2 bg-red-950/30 rounded-lg p-2">
+          <div>
+            <p className="text-[11px] font-medium text-red-300">{f.topicName}</p>
+            <p className="text-[10px] text-red-400/70">{f.error}</p>
+          </div>
+          <button
+            onClick={() => handleDismissFailure(f.id)}
+            className="text-[10px] text-gray-500 hover:text-gray-300 flex-shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -392,6 +523,9 @@ export function PopupApp() {
         {/* Onboarding */}
         {showOnboarding && <OnboardingBanner onDismiss={dismissOnboarding} />}
 
+        {/* Token health warning */}
+        {authStatus.isLoggedIn && <TokenHealthBanner onReconnect={handleConnect} />}
+
         {/* GitHub Status */}
         <section>
           <div className="flex items-center justify-between mb-3">
@@ -497,6 +631,9 @@ export function PopupApp() {
           </h2>
           <ProgressSection />
         </section>
+
+        {/* Queue status (only shown when there's something to report) */}
+        {authStatus.isLoggedIn && <QueueStatusSection />}
 
         {/* Export */}
         {authStatus.isLoggedIn && (
