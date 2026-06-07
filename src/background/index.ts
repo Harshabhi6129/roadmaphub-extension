@@ -44,6 +44,7 @@ import { getOfficialTopicCount } from "@/lib/roadmapData";
 import { getSettings, saveSettings } from "@/lib/settings";
 import { getStreakData, recordCommitForStreak } from "@/lib/streakStore";
 import { setupTokenHealthAlarm, clearHealthWarning, checkTokenHealth } from "./tokenHealth";
+import { syncPublicProfile } from "./publicProfile";
 import { createCard as srCreateCard, recordReview, tightenAfterPoorQuiz, getDueCards } from "@/lib/spacedRepetition";
 import { slugify } from "@/lib/utils";
 
@@ -192,6 +193,16 @@ chrome.runtime.onMessage.addListener(
 
       case MSG.CHECK_TOKEN_HEALTH:
         checkTokenHealth().then(sendResponse);
+        return true;
+
+      case MSG.SYNC_PUBLIC_PROFILE:
+        (async () => {
+          const { gh_username } = await chrome.storage.local.get("gh_username");
+          const s = await getSettings();
+          if (!gh_username) { sendResponse({ success: false, error: "Not logged in." }); return; }
+          await syncPublicProfile(gh_username, s.repoName);
+          sendResponse({ success: true });
+        })();
         return true;
 
       case MSG.IMPORT_HISTORICAL_PROGRESS:
@@ -455,6 +466,14 @@ async function runPostCommitWork(
 
   const owner = await getOwnerLogin(token);
   await updateReadme(token, owner, fullStore, repoName);
+
+  // Fire-and-forget public profile sync (opt-in, never blocks commit result)
+  const currentSettings = await getSettings();
+  if (currentSettings.publicProfileEnabled && owner) {
+    syncPublicProfile(owner, repoName).catch((e) => {
+      console.error("[RoadmapHub] Public profile sync failed (non-critical):", e);
+    });
+  }
 }
 
 // ========== Progress handler ==========
