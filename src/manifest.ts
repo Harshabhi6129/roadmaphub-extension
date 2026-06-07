@@ -2,9 +2,9 @@ import { defineManifest } from "@crxjs/vite-plugin";
 
 export default defineManifest({
   manifest_version: 3,
-  name: "RoadmapHub",
-  description: "Turn your roadmap.sh learning progress into a GitHub portfolio. LeetHub for learning roadmaps.",
-  version: "2.1.0",
+  name: "RoadmapHub – roadmap.sh → GitHub",
+  description: "Auto-commit your roadmap.sh learning to GitHub with AI notes, spaced repetition, and a shareable public portfolio.",
+  version: "1.0.0",
   icons: {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -21,7 +21,15 @@ export default defineManifest({
     page: "src/options/index.html",
     open_in_tab: true,
   },
-  permissions: ["storage", "activeTab", "scripting", "identity", "alarms", "tabs", "notifications"],
+  permissions: [
+    "storage",
+    "activeTab",
+    "scripting",
+    "identity",
+    "alarms",
+    "tabs",
+    "notifications",
+  ],
   host_permissions: [
     "https://roadmap.sh/*",
     "https://api.github.com/*",
