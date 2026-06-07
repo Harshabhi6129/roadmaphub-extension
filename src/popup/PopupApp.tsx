@@ -99,6 +99,105 @@ function TokenHealthBanner({ onReconnect }: { onReconnect: () => void }) {
   );
 }
 
+// ========== Historical import banner ==========
+
+function HistoricalImportBanner() {
+  const [topicCount, setTopicCount] = useState<number | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ committed: number; total: number } | null>(null);
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    chrome.storage.local.get(["fresh_install", "roadmaphub_settings"], (r) => {
+      if (!r.fresh_install || r.roadmaphub_settings?.historicalImportDone) return;
+
+      // Scan the active tab for completed topics
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (!tabs[0]?.id || !tabs[0].url?.includes("roadmap.sh")) return;
+        chrome.tabs.sendMessage(
+          tabs[0].id!,
+          { type: "GET_COMPLETED_TOPICS" },
+          (resp: { success: boolean; topics: any[] }) => {
+            if (resp?.success && resp.topics?.length > 0) {
+              setTopicCount(resp.topics.length);
+            }
+          }
+        );
+      });
+    });
+
+    // Watch for import progress
+    const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
+      if (changes.historical_import_progress?.newValue) {
+        const p = changes.historical_import_progress.newValue;
+        setImportProgress({ committed: p.committed, total: p.total });
+      }
+    };
+    chrome.storage.onChanged.addListener(listener);
+    return () => chrome.storage.onChanged.removeListener(listener);
+  }, []);
+
+  if (topicCount === null || done) return null;
+
+  const handleImport = () => {
+    setImporting(true);
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (!tabs[0]?.id) return;
+      chrome.tabs.sendMessage(
+        tabs[0].id!,
+        { type: "GET_COMPLETED_TOPICS" },
+        (resp: { success: boolean; topics: any[] }) => {
+          if (!resp?.success) { setImporting(false); return; }
+          chrome.runtime.sendMessage(
+            { type: MSG.IMPORT_HISTORICAL_PROGRESS, topics: resp.topics },
+            () => {
+              chrome.storage.local.remove("fresh_install");
+              setDone(true);
+              setImporting(false);
+            }
+          );
+        }
+      );
+    });
+  };
+
+  return (
+    <div className="rounded-xl bg-blue-950/40 border border-blue-800/50 p-3 space-y-2">
+      <div className="flex items-start gap-2">
+        <span className="text-lg">📥</span>
+        <div>
+          <p className="text-xs font-bold text-blue-300">
+            {topicCount} completed topic{topicCount !== 1 ? "s" : ""} found!
+          </p>
+          <p className="text-[11px] text-blue-400/80 mt-0.5">
+            Import your existing progress to GitHub? Each topic gets its own commit.
+          </p>
+        </div>
+      </div>
+      {importProgress && (
+        <p className="text-[11px] text-blue-300 font-medium">
+          Importing… {importProgress.committed}/{importProgress.total}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <button
+          onClick={handleImport}
+          disabled={importing}
+          className="text-[11px] font-bold text-white bg-blue-700 hover:bg-blue-600 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+        >
+          {importing ? "Importing…" : "Import All"}
+        </button>
+        <button
+          onClick={() => { setDone(true); chrome.storage.local.remove("fresh_install"); }}
+          className="text-[11px] text-gray-500 hover:text-gray-300 px-2 py-1.5"
+        >
+          Skip
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ========== Queue status section ==========
 
 function QueueStatusSection() {
@@ -525,6 +624,9 @@ export function PopupApp() {
 
         {/* Token health warning */}
         {authStatus.isLoggedIn && <TokenHealthBanner onReconnect={handleConnect} />}
+
+        {/* Historical import (fresh install only) */}
+        {authStatus.isLoggedIn && <HistoricalImportBanner />}
 
         {/* GitHub Status */}
         <section>

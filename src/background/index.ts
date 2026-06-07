@@ -50,6 +50,13 @@ import { slugify } from "@/lib/utils";
 setupAlarms();
 setupTokenHealthAlarm();
 
+// On fresh install, set a flag so the popup can prompt for historical import
+chrome.runtime.onInstalled.addListener((details) => {
+  if (details.reason === "install") {
+    chrome.storage.local.set({ fresh_install: true });
+  }
+});
+
 // Keep the service worker alive while a panel port is connected
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === "panel-keepalive") {
@@ -173,6 +180,10 @@ chrome.runtime.onMessage.addListener(
 
       case MSG.CHECK_TOKEN_HEALTH:
         checkTokenHealth().then(sendResponse);
+        return true;
+
+      case MSG.IMPORT_HISTORICAL_PROGRESS:
+        handleImportHistoricalProgress((payload as any).topics, sendResponse);
         return true;
 
       case "DISMISS_COMMIT_FAILURE":
@@ -585,6 +596,107 @@ async function handleExportNotes(): Promise<{ success: boolean; markdown?: strin
   } catch (e) {
     return { success: false, error: (e as Error).message };
   }
+}
+
+// ========== Historical import handler ==========
+
+const IMPORT_PROGRESS_KEY = "historical_import_progress";
+
+async function handleImportHistoricalProgress(
+  topics: TopicMetadata[],
+  sendResponse: (response?: any) => void
+): Promise<void> {
+  const { gh_token } = await chrome.storage.local.get("gh_token");
+  if (!gh_token) {
+    sendResponse({ success: false, error: "Not connected to GitHub." });
+    return;
+  }
+
+  const settings = await getSettings();
+  if (settings.historicalImportDone) {
+    sendResponse({ success: false, error: "Historical import already completed." });
+    return;
+  }
+
+  const store = await getProgressStore();
+  const toImport = topics.filter((t) => {
+    const committed = store[t.roadmapSlug]?.committedSlugs?.includes(t.topicSlug);
+    return !committed;
+  });
+
+  if (toImport.length === 0) {
+    await saveSettings({ historicalImportDone: true });
+    sendResponse({ success: true, committed: 0, skipped: topics.length - toImport.length });
+    return;
+  }
+
+  // Respond immediately — import continues in background
+  sendResponse({
+    success: true,
+    total: toImport.length,
+    message: `Importing ${toImport.length} topics in background…`,
+  });
+
+  // Run import as background work
+  let committed = 0;
+  let failed = 0;
+
+  for (const topic of toImport) {
+    const markdown = buildMarkdown(
+      topic.topicName,
+      topic.roadmapDomain,
+      topic.roadmapSlug,
+      topic.description,
+      "",
+      "",
+      topic.resources,
+      []
+    );
+
+    const job: CommitJob = {
+      id: crypto.randomUUID(),
+      topic,
+      markdownContent: markdown,
+      commitMessage: `learn(${topic.roadmapSlug}): ${topic.topicName} [historical import]`,
+      practiceFiles: [],
+      repoName: settings.repoName,
+      timestamp: Date.now(),
+    };
+
+    try {
+      await commitQueue.enqueue(job);
+      await recordCommit(
+        topic.roadmapSlug,
+        topic.topicSlug,
+        topic.topicName,
+        `${topic.roadmapSlug}/${topic.topicSlug}.md`,
+        topic.roadmapDomain,
+        topic.completedTopics,
+        topic.totalTopics
+      );
+      committed++;
+    } catch (e) {
+      console.error(`[RoadmapHub] Historical import failed for ${topic.topicName}:`, e);
+      failed++;
+    }
+
+    // Report progress to storage so popup can read it
+    await chrome.storage.local.set({
+      [IMPORT_PROGRESS_KEY]: { committed, failed, total: toImport.length },
+    });
+  }
+
+  if (committed > 0) {
+    await recordCommitForStreak();
+    const fullStore = await getProgressStore();
+    const owner = await getOwnerLogin(gh_token);
+    await updateReadme(gh_token, owner, fullStore, settings.repoName).catch(console.error);
+  }
+
+  await saveSettings({ historicalImportDone: true });
+  await chrome.storage.local.remove(IMPORT_PROGRESS_KEY);
+
+  console.log(`[RoadmapHub] Historical import complete: ${committed} committed, ${failed} failed.`);
 }
 
 // ========== Leech handler ==========
