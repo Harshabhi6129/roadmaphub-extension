@@ -8,6 +8,7 @@ import type {
 } from "@/lib/types";
 import { MSG } from "@/lib/constants";
 import { DEFAULT_SETTINGS, formatCommitMessage } from "@/lib/settings";
+import { ShareSheet } from "./ShareSheet";
 
 interface FloatingPanelProps {
   topic: TopicMetadata;
@@ -470,7 +471,6 @@ export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
   const [commitUrl, setCommitUrl] = useState("");
   const [isQueued, setIsQueued] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [linkedInCopied, setLinkedInCopied] = useState(false);
   const [showQuiz, setShowQuiz] = useState(false);
 
   useEffect(() => {
@@ -643,19 +643,6 @@ export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
     );
   }, [topic, resources, notes, code, tags, commitMessage, practiceFiles]);
 
-  const handleCopyLinkedIn = useCallback(() => {
-    const post =
-      `Just completed "${topic.topicName}" on the ${topic.roadmapDomain} roadmap! 🚀\n\n` +
-      `Automatically committed my notes to GitHub with RoadmapHub — the LeetHub for roadmap.sh.\n\n` +
-      `${commitUrl ? `📝 Notes: ${commitUrl}\n\n` : ""}` +
-      `#learning #developer #roadmapsh #${topic.roadmapSlug.replace(/-/g, "")}`;
-
-    navigator.clipboard.writeText(post).then(() => {
-      setLinkedInCopied(true);
-      setTimeout(() => setLinkedInCopied(false), 2500);
-    });
-  }, [topic, commitUrl]);
-
   const position = settings.panelPosition || "right";
 
   // ===== RENDER =====
@@ -736,9 +723,12 @@ export function FloatingPanel({ topic, onClose }: FloatingPanelProps) {
             </button>
           )}
           {!isQueued && (
-            <button onClick={handleCopyLinkedIn} style={S.shareBtn}>
-              {linkedInCopied ? "✅ Copied!" : "🔗 Copy LinkedIn Post"}
-            </button>
+            <ShareSheet
+              topic={topic}
+              commitUrl={commitUrl}
+              progressPercent={topic.progressPercent}
+              roadmapDisplayName={topic.roadmapDomain}
+            />
           )}
           <button
             onClick={onClose}
