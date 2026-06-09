@@ -4,819 +4,609 @@ import type { AuthStatus, BulkCommitResult, CommitQueueStatus } from "@/lib/type
 import "@/styles/tailwind.css";
 import type { ProgressStore } from "@/lib/progressStore";
 import type { StreakData } from "@/lib/streakStore";
+import {
+  Logo, Flame, Ring, GitHub, Settings, Alert, Shield, Layers, Brain,
+  Sync, Upload, Download, Notion, Obsidian, ChevR, Check, Retry, Git, Plug, X
+} from "@/lib/icons";
 
-function getRoadmapEmoji(slug: string): string {
-  const map: Record<string, string> = {
-    backend: "⚙️", frontend: "🎨", devops: "🚀", "full-stack": "🌐",
-    react: "⚛️", nodejs: "💚", "node.js": "💚", python: "🐍",
-    java: "☕", docker: "🐳", kubernetes: "☸️", aws: "☁️",
-    linux: "🐧", javascript: "🟨", typescript: "🔷", golang: "🐹",
-    rust: "🦀", sql: "🗄️", mongodb: "🍃", "postgresql-dba": "🐘",
-    redis: "🔴", "cyber-security": "🔒", "machine-learning": "🤖",
-    "ai-engineer": "🧠", "system-design": "🏗️", "computer-science": "💻",
-    angular: "🔴", vue: "💚", nextjs: "▲", flutter: "💙",
-    android: "🤖", ios: "🍎", "swift-ui": "🍎", kotlin: "🟣",
-    "spring-boot": "🌿", django: "🟩", laravel: "🔴", php: "🐘",
-    graphql: "🩷", terraform: "🟪", cloudflare: "🟠",
-    blockchain: "⛓️", "game-developer": "🎮", "ux-design": "🎭",
-    "ai-agents": "🤖", "prompt-engineering": "✨",
-  };
-  return map[slug] || "📘";
+// ---- Roadmap colour palette (deterministic by slug) ----
+const PALETTE = ["#3b82f6","#a855f7","#34d27b","#f5b545","#ec4899","#06b6d4","#f97316","#8b5cf6"];
+function roadmapColor(slug: string): string {
+  let h = 0;
+  for (let i = 0; i < slug.length; i++) h = (h * 31 + slug.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
 }
 
-// ========== Streak widget ==========
-
-function StreakWidget() {
-  const [streak, setStreak] = useState<StreakData | null>(null);
-
-  useEffect(() => {
-    chrome.runtime.sendMessage({ type: MSG.GET_STREAK }, (data: StreakData) => {
-      if (data) setStreak(data);
-    });
-  }, []);
-
-  if (!streak || streak.longestStreak === 0) return null;
-
+// ---- Section wrapper ----
+function Section({ icon: Ic, title, right, children, last = false }: {
+  icon?: React.FC<{ size?: number; style?: React.CSSProperties }>;
+  title: string; right?: React.ReactNode; children: React.ReactNode; last?: boolean;
+}) {
   return (
-    <div className="flex items-center justify-between bg-gradient-to-r from-orange-950/40 to-red-950/40 border border-orange-900/50 rounded-xl px-4 py-3">
-      <div className="flex items-center gap-3">
-        <span className="text-2xl">🔥</span>
-        <div>
-          <p className="text-sm font-bold text-orange-300 leading-tight">
-            {streak.currentStreak} day streak
-          </p>
-          <p className="text-[10px] text-orange-500 font-medium">
-            Longest: {streak.longestStreak} days
-          </p>
-        </div>
+    <div style={{ padding: "13px 16px", borderBottom: last ? "none" : "1px solid var(--rh-line)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 11 }}>
+        {Ic && <Ic size={14} style={{ color: "var(--rh-t3)" }} />}
+        <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.13em", textTransform: "uppercase", color: "var(--rh-t2)" }}>{title}</span>
+        <div style={{ flex: 1 }} />
+        {right}
       </div>
-      <div className="text-right">
-        <p className="text-xs font-bold text-orange-400">
-          {(streak as any).totalLearningDays ?? streak.commitDates.length}
-        </p>
-        <p className="text-[10px] text-orange-600">total days</p>
-      </div>
+      {children}
     </div>
   );
 }
 
-// ========== Token health banner ==========
+// ---- Progress bar ----
+function Bar({ value, max, color }: { value: number; max: number; color?: string }) {
+  const pct = Math.max(0, Math.min(100, (value / max) * 100));
+  return (
+    <div style={{ height: 7, borderRadius: 99, background: "var(--rh-s3)", overflow: "hidden" }}>
+      <div style={{ width: `${pct}%`, height: "100%", borderRadius: 99, background: color || "var(--rh-accent)", transition: "width .6s cubic-bezier(.22,1,.36,1)" }} />
+    </div>
+  );
+}
 
+// ---- Btn ----
+function Btn({ variant = "ghost", size = "md", children, icon: Ic, block, onClick, disabled, style }: {
+  variant?: "primary"|"ghost"|"danger"|"quiet"; size?: "sm"|"md"; children?: React.ReactNode;
+  icon?: React.FC<{ size?: number }>; block?: boolean; onClick?: () => void; disabled?: boolean;
+  style?: React.CSSProperties;
+}) {
+  const h = size === "sm" ? 30 : 38;
+  const px = size === "sm" ? 11 : 16;
+  const fs = size === "sm" ? 12.5 : 13.5;
+  const bg: Record<string, string> = {
+    primary: "var(--rh-accent)", ghost: "var(--rh-s3)", danger: "var(--rh-danger-soft)", quiet: "transparent",
+  };
+  const brd: Record<string, string> = {
+    primary: "transparent", ghost: "var(--rh-line)", danger: "rgba(251,93,93,0.35)", quiet: "transparent",
+  };
+  const col: Record<string, string> = {
+    primary: "#fff", ghost: "var(--rh-t1)", danger: "var(--rh-danger)", quiet: "var(--rh-t2)",
+  };
+  return (
+    <button onClick={onClick} disabled={disabled} style={{
+      display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 8,
+      height: h, padding: `0 ${px}px`, borderRadius: "var(--rh-r-sm)",
+      background: disabled ? "var(--rh-s3)" : bg[variant],
+      border: `1px solid ${brd[variant]}`,
+      color: disabled ? "var(--rh-t3)" : col[variant],
+      fontSize: fs, fontWeight: 600, cursor: disabled ? "default" : "pointer",
+      width: block ? "100%" : undefined, opacity: disabled ? 0.5 : 1,
+      fontFamily: "var(--rh-font-ui)", whiteSpace: "nowrap",
+      transition: "background .14s, border-color .14s",
+      boxShadow: variant === "primary" ? `0 6px 18px -8px var(--rh-accent)` : "none",
+      ...style,
+    }}>
+      {Ic && <Ic size={size === "sm" ? 14 : 15} />}
+      {children}
+    </button>
+  );
+}
+
+// ---- Spinner ----
+function Spinner() {
+  return (
+    <span style={{ display: "inline-block", width: 13, height: 13, borderRadius: "50%", border: "2px solid currentColor", borderTopColor: "transparent", animation: "rh-spin .8s linear infinite" }} />
+  );
+}
+
+// ---- Token health banner ----
 function TokenHealthBanner({ onReconnect }: { onReconnect: () => void }) {
   const [hasWarning, setHasWarning] = useState(false);
-
   useEffect(() => {
-    chrome.storage.local.get(["token_health_warning"], (r) => {
-      setHasWarning(!!r.token_health_warning);
-    });
+    chrome.storage.local.get(["token_health_warning"], (r) => setHasWarning(!!r.token_health_warning));
     const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
-      if ("token_health_warning" in changes) {
-        setHasWarning(!!changes.token_health_warning.newValue);
-      }
+      if ("token_health_warning" in changes) setHasWarning(!!changes.token_health_warning.newValue);
     };
     chrome.storage.onChanged.addListener(listener);
     return () => chrome.storage.onChanged.removeListener(listener);
   }, []);
 
   if (!hasWarning) return null;
-
   return (
-    <div className="rounded-xl bg-red-950/40 border border-red-800/60 p-3 flex items-start gap-3">
-      <span className="text-lg">⚠️</span>
-      <div className="flex-1">
-        <p className="text-xs font-bold text-red-300">GitHub connection expired</p>
-        <p className="text-[11px] text-red-400/80 mt-0.5">
-          Your commits are paused. Reconnect to resume auto-tracking.
-        </p>
-        <button
-          onClick={onReconnect}
-          className="mt-2 text-[11px] font-bold text-white bg-red-700 hover:bg-red-600 px-3 py-1 rounded-lg transition-colors"
-        >
-          Reconnect GitHub →
-        </button>
+    <div style={{ padding: "12px 16px", background: "var(--rh-danger-soft)", borderBottom: "1px solid rgba(251,93,93,0.28)", animation: "rh-rise .3s ease both" }}>
+      <div style={{ display: "flex", gap: 10 }}>
+        <Alert size={17} style={{ color: "var(--rh-danger)", flexShrink: 0, marginTop: 1 }} />
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: "var(--rh-t1)" }}>GitHub token expired</div>
+          <div style={{ fontSize: 12, color: "var(--rh-t2)", marginTop: 2, lineHeight: 1.5 }}>
+            Commits are paused. Reconnect to resume syncing your learning log.
+          </div>
+          <Btn variant="danger" size="sm" icon={Plug} style={{ marginTop: 9 }} onClick={onReconnect}>
+            Reconnect GitHub
+          </Btn>
+        </div>
       </div>
     </div>
   );
 }
 
-// ========== Historical import banner ==========
-
+// ---- Historical import (Surface 5) ----
 function HistoricalImportBanner() {
   const [topicCount, setTopicCount] = useState<number | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [importProgress, setImportProgress] = useState<{ committed: number; total: number } | null>(null);
-  const [done, setDone] = useState(false);
+  const [phase, setPhase] = useState<"intro"|"running"|"done">("intro");
+  const [progress, setProgress] = useState<{ committed: number; total: number } | null>(null);
+  const TOTAL_FALLBACK = topicCount || 0;
 
   useEffect(() => {
     chrome.storage.local.get(["fresh_install", "roadmaphub_settings"], (r) => {
       if (!r.fresh_install || r.roadmaphub_settings?.historicalImportDone) return;
-
-      // Scan the active tab for completed topics
       chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         if (!tabs[0]?.id || !tabs[0].url?.includes("roadmap.sh")) return;
-        chrome.tabs.sendMessage(
-          tabs[0].id!,
-          { type: "GET_COMPLETED_TOPICS" },
-          (resp: { success: boolean; topics: any[] }) => {
-            if (resp?.success && resp.topics?.length > 0) {
-              setTopicCount(resp.topics.length);
-            }
-          }
-        );
+        chrome.tabs.sendMessage(tabs[0].id!, { type: "GET_COMPLETED_TOPICS" }, (resp: { success: boolean; topics: any[] }) => {
+          if (resp?.success && resp.topics?.length > 0) setTopicCount(resp.topics.length);
+        });
       });
     });
-
-    // Watch for import progress
     const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
       if (changes.historical_import_progress?.newValue) {
         const p = changes.historical_import_progress.newValue;
-        setImportProgress({ committed: p.committed, total: p.total });
+        setProgress({ committed: p.committed, total: p.total });
+        if (p.committed >= p.total) setTimeout(() => setPhase("done"), 500);
       }
     };
     chrome.storage.onChanged.addListener(listener);
     return () => chrome.storage.onChanged.removeListener(listener);
   }, []);
 
-  if (topicCount === null || done) return null;
+  if (topicCount === null || phase === "done" && (progress?.committed || 0) >= TOTAL_FALLBACK) {
+    if (phase === "done") {
+      return (
+        <div style={{ padding: "14px 16px", background: "var(--rh-success-soft)", borderBottom: "1px solid rgba(52,210,123,0.25)", animation: "rh-rise .3s ease both" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 11 }}>
+            <div style={{ width: 36, height: 36, borderRadius: "50%", flexShrink: 0, display: "grid", placeItems: "center", background: "rgba(52,210,123,0.22)", color: "var(--rh-success)", animation: "rh-pop-in .4s cubic-bezier(.3,1.4,.5,1) both" }}>
+              <Check size={20} />
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--rh-t1)" }}>Import complete</div>
+              <div style={{ fontSize: 12, color: "var(--rh-t2)", marginTop: 1 }}>
+                <strong style={{ fontFamily: "var(--rh-font-mono)", color: "var(--rh-success)" }}>{progress?.committed || topicCount}</strong> topics back-committed to GitHub.
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  }
 
   const handleImport = () => {
-    setImporting(true);
+    setPhase("running");
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       if (!tabs[0]?.id) return;
-      chrome.tabs.sendMessage(
-        tabs[0].id!,
-        { type: "GET_COMPLETED_TOPICS" },
-        (resp: { success: boolean; topics: any[] }) => {
-          if (!resp?.success) { setImporting(false); return; }
-          chrome.runtime.sendMessage(
-            { type: MSG.IMPORT_HISTORICAL_PROGRESS, topics: resp.topics },
-            () => {
-              chrome.storage.local.remove("fresh_install");
-              setDone(true);
-              setImporting(false);
-            }
-          );
-        }
-      );
+      chrome.tabs.sendMessage(tabs[0].id!, { type: "GET_COMPLETED_TOPICS" }, (resp: { success: boolean; topics: any[] }) => {
+        if (!resp?.success) { setPhase("intro"); return; }
+        chrome.runtime.sendMessage({ type: MSG.IMPORT_HISTORICAL_PROGRESS, topics: resp.topics }, () => {
+          chrome.storage.local.remove("fresh_install");
+        });
+      });
     });
   };
 
-  return (
-    <div className="rounded-xl bg-blue-950/40 border border-blue-800/50 p-3 space-y-2">
-      <div className="flex items-start gap-2">
-        <span className="text-lg">📥</span>
-        <div>
-          <p className="text-xs font-bold text-blue-300">
-            {topicCount} completed topic{topicCount !== 1 ? "s" : ""} found!
-          </p>
-          <p className="text-[11px] text-blue-400/80 mt-0.5">
-            Import your existing progress to GitHub? Each topic gets its own commit.
-          </p>
+  if (phase === "running") {
+    const pct = progress ? Math.round((progress.committed / progress.total) * 100) : 0;
+    return (
+      <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--rh-line)" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 9 }}>
+          <span style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 600, color: "var(--rh-t1)" }}>
+            <Spinner /> Importing history…
+          </span>
+          <span style={{ fontFamily: "var(--rh-font-mono)", fontSize: 12.5, fontWeight: 600, color: "var(--rh-accent)" }}>
+            {progress?.committed ?? 0}<span style={{ color: "var(--rh-t3)" }}>/{progress?.total ?? topicCount}</span>
+          </span>
+        </div>
+        <Bar value={progress?.committed ?? 0} max={progress?.total ?? topicCount ?? 1} />
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 9, fontSize: 11.5, color: "var(--rh-t3)" }}>
+          <Git size={12} /> Committing topics… <div style={{ flex: 1 }} />
+          <span style={{ fontFamily: "var(--rh-font-mono)" }}>{pct}%</span>
         </div>
       </div>
-      {importProgress && (
-        <p className="text-[11px] text-blue-300 font-medium">
-          Importing… {importProgress.committed}/{importProgress.total}
-        </p>
-      )}
-      <div className="flex gap-2">
-        <button
-          onClick={handleImport}
-          disabled={importing}
-          className="text-[11px] font-bold text-white bg-blue-700 hover:bg-blue-600 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
-        >
-          {importing ? "Importing…" : "Import All"}
-        </button>
-        <button
-          onClick={() => { setDone(true); chrome.storage.local.remove("fresh_install"); }}
-          className="text-[11px] text-gray-500 hover:text-gray-300 px-2 py-1.5"
-        >
-          Skip
-        </button>
+    );
+  }
+
+  return (
+    <div style={{ padding: "14px 16px", borderBottom: "1px solid var(--rh-line)", background: "linear-gradient(120deg, var(--rh-accent-soft), transparent 70%)" }}>
+      <div style={{ display: "flex", gap: 11 }}>
+        <Upload size={18} style={{ color: "var(--rh-accent)", flexShrink: 0, marginTop: 1 }} />
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--rh-t1)" }}>Import your history</div>
+          <div style={{ fontSize: 12, color: "var(--rh-t2)", marginTop: 3, lineHeight: 1.5 }}>
+            Scan every topic you've already completed on roadmap.sh and back-commit them retroactively — instant portfolio.
+          </div>
+          <Btn variant="primary" size="sm" icon={Upload} style={{ marginTop: 11 }} onClick={handleImport}>
+            Start import · {topicCount} topics
+          </Btn>
+        </div>
       </div>
     </div>
   );
 }
 
-// ========== Queue status section ==========
-
-function QueueStatusSection() {
-  const [status, setStatus] = useState<CommitQueueStatus | null>(null);
-  const [syncing, setSyncing] = useState(false);
-
-  const refresh = () => {
-    chrome.runtime.sendMessage({ type: MSG.GET_COMMIT_QUEUE_STATUS }, (s: CommitQueueStatus) => {
-      if (s) setStatus(s);
-    });
-  };
-
-  useEffect(() => {
-    refresh();
-    const interval = setInterval(refresh, 10000);
-    return () => clearInterval(interval);
-  }, []);
-
-  if (!status) return null;
-
-  const lastSyncRecent =
-    status.lastSuccessTimestamp > 0 &&
-    Date.now() - status.lastSuccessTimestamp < 24 * 60 * 60 * 1000;
-
-  const shouldShow =
-    status.pendingCount > 0 ||
-    status.permanentFailures.length > 0 ||
-    !lastSyncRecent;
-
-  if (!shouldShow) return null;
-
-  const handleForceSync = () => {
-    setSyncing(true);
-    chrome.runtime.sendMessage({ type: MSG.FORCE_SYNC_REPO }, () => {
-      setSyncing(false);
-      refresh();
-    });
-  };
-
-  const handleDismissFailure = (id: string) => {
-    chrome.runtime.sendMessage({ type: "DISMISS_COMMIT_FAILURE", id }, refresh);
-  };
-
+// ---- Streak widget (hero) ----
+function StreakHero({ streak }: { streak: StreakData }) {
+  const days = streak.commitDates.slice(-14);
   return (
-    <section className="bg-yellow-950/20 border border-yellow-900/40 rounded-xl p-3 space-y-2">
-      <div className="flex items-center justify-between">
-        <h2 className="text-[10px] font-bold text-yellow-500 uppercase tracking-wider">
-          Queue Status
-        </h2>
-        <button
-          onClick={handleForceSync}
-          disabled={syncing}
-          className="text-[10px] font-bold text-yellow-400 hover:text-yellow-200 disabled:opacity-50 transition-colors"
-        >
-          {syncing ? "Syncing…" : "Force Sync"}
-        </button>
-      </div>
-
-      {status.pendingCount > 0 && (
-        <p className="text-[11px] text-yellow-300/80">
-          {status.pendingCount} commit{status.pendingCount !== 1 ? "s" : ""} pending
-        </p>
-      )}
-
-      {status.lastSuccessTopicName && (
-        <p className="text-[11px] text-gray-500">
-          Last: {status.lastSuccessTopicName}
-          {status.lastSuccessTimestamp > 0 &&
-            ` — ${new Date(status.lastSuccessTimestamp).toLocaleDateString()}`}
-        </p>
-      )}
-
-      {status.permanentFailures.map((f) => (
-        <div key={f.id} className="flex items-start justify-between gap-2 bg-red-950/30 rounded-lg p-2">
-          <div>
-            <p className="text-[11px] font-medium text-red-300">{f.topicName}</p>
-            <p className="text-[10px] text-red-400/70">{f.error}</p>
-          </div>
-          <button
-            onClick={() => handleDismissFailure(f.id)}
-            className="text-[10px] text-gray-500 hover:text-gray-300 flex-shrink-0"
-          >
-            ✕
-          </button>
+    <div style={{ padding: 16, borderBottom: "1px solid var(--rh-line)", background: "linear-gradient(125deg, color-mix(in srgb, var(--rh-flame-2) 13%, var(--rh-s1)), var(--rh-s1) 60%)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+        <div style={{ position: "relative", display: "grid", placeItems: "center", width: 60, height: 60, flexShrink: 0 }}>
+          <span style={{ position: "absolute", inset: 0, borderRadius: "50%", background: "radial-gradient(circle, color-mix(in srgb, var(--rh-flame-2) 40%, transparent), transparent 68%)" }} />
+          <Flame size={48} animated />
         </div>
-      ))}
-    </section>
+        <div style={{ flex: 1 }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+            <span style={{ fontFamily: "var(--rh-font-mono)", fontSize: 42, fontWeight: 600, lineHeight: 0.9, color: "var(--rh-t1)" }}>
+              {streak.currentStreak}
+            </span>
+            <span style={{ fontSize: 14, color: "var(--rh-t2)", fontWeight: 500 }}>day streak</span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 7 }}>
+            <span style={{ fontSize: 12, color: "var(--rh-t3)" }}>
+              <strong style={{ fontFamily: "var(--rh-font-mono)", color: "var(--rh-t2)" }}>
+                {(streak as any).totalLearningDays ?? streak.commitDates.length}
+              </strong> total days
+            </span>
+            {(streak as any).weekendFreezeEnabled && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, height: 20, padding: "0 7px", borderRadius: 99, fontSize: 11, fontWeight: 600, background: "var(--rh-accent-soft)", color: "var(--rh-accent-ink)", border: "1px solid var(--rh-accent-line)" }}>
+                <Shield size={11} /> Freeze on
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+      {/* 14-day trail */}
+      <div style={{ display: "flex", gap: 3, marginTop: 13 }}>
+        {Array.from({ length: 14 }, (_, i) => {
+          const d = new Date();
+          d.setDate(d.getDate() - (13 - i));
+          const key = new Intl.DateTimeFormat("en-CA").format(d);
+          const active = days.includes(key);
+          return (
+            <div key={i} title={key} style={{
+              flex: 1, height: 22, borderRadius: 3,
+              background: active ? "var(--rh-flame-2)" : "var(--rh-s3)",
+              border: `1px solid ${active ? "transparent" : "var(--rh-line)"}`,
+            }} />
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
-// ========== Progress section ==========
-
-function ProgressSection() {
-  const [store, setStore] = useState<ProgressStore>({});
-  const [bulkStatus, setBulkStatus] = useState<string>("");
-  const [bulking, setBulking] = useState(false);
-
-  useEffect(() => {
-    chrome.storage.local.get(["roadmap_progress"], (r) => {
-      setStore(r.roadmap_progress || {});
-    });
-    const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
-      if (changes.roadmap_progress) {
-        setStore(changes.roadmap_progress.newValue || {});
-      }
-    };
-    chrome.storage.onChanged.addListener(listener);
-    return () => chrome.storage.onChanged.removeListener(listener);
-  }, []);
-
+// ---- Roadmap progress list ----
+function RoadmapList({ store }: { store: ProgressStore }) {
   const slugs = Object.keys(store)
     .filter((k) => store[k].total > 0)
     .sort((a, b) => store[b].progressPercent - store[a].progressPercent);
 
-  const handleBulkCommit = async () => {
-    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tabs[0]?.id || !tabs[0].url?.includes("roadmap.sh")) {
-      setBulkStatus("⚠️ Open a roadmap.sh roadmap page first.");
-      setTimeout(() => setBulkStatus(""), 3000);
-      return;
-    }
-
-    setBulking(true);
-    setBulkStatus("Scanning completed topics...");
-
-    chrome.tabs.sendMessage(
-      tabs[0].id!,
-      { type: "GET_COMPLETED_TOPICS" },
-      (resp: { success: boolean; topics: any[] }) => {
-        if (!resp?.success || !resp.topics?.length) {
-          setBulkStatus("⚠️ No completed topics found on this page.");
-          setBulking(false);
-          setTimeout(() => setBulkStatus(""), 3000);
-          return;
-        }
-
-        chrome.runtime.sendMessage(
-          { type: MSG.BULK_COMMIT, payload: { topics: resp.topics } },
-          (result: { success: boolean; result?: BulkCommitResult; error?: string }) => {
-            setBulking(false);
-            if (result?.success && result.result) {
-              const r = result.result;
-              if (r.committed > 0) {
-                setBulkStatus(
-                  `✅ Committed ${r.committed} topics${r.skipped ? `, skipped ${r.skipped} already committed` : ""}!`
-                );
-              } else if (r.skipped > 0) {
-                setBulkStatus(`✅ All ${r.skipped} topics were already committed.`);
-              } else {
-                setBulkStatus("⚠️ No new topics to commit.");
-              }
-            } else {
-              setBulkStatus(`❌ ${result?.error || "Bulk commit failed."}`);
-            }
-            setTimeout(() => setBulkStatus(""), 5000);
-          }
-        );
-      }
-    );
-  };
-
-  if (slugs.length === 0) {
-    return (
-      <p className="text-xs text-gray-500 italic text-center py-2">
-        Visit any roadmap.sh page and your progress will sync automatically.
-      </p>
-    );
-  }
-
-  const totalCommitted = slugs.reduce((s, k) => s + (store[k].committedSlugs?.length || 0), 0);
+  if (slugs.length === 0) return (
+    <p style={{ fontSize: 12, color: "var(--rh-t3)", textAlign: "center", padding: "8px 0", fontStyle: "italic" }}>
+      Visit any roadmap.sh page and your progress will sync automatically.
+    </p>
+  );
 
   return (
-    <div className="space-y-3">
-      {/* Summary row */}
-      <div className="flex items-center justify-between text-[11px] font-medium text-gray-500 px-1">
-        <span>{slugs.length} roadmaps</span>
-        <span>{totalCommitted} topics committed</span>
-      </div>
-
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {slugs.map((slug) => {
         const r = store[slug];
-        const roadmapUrl = `https://roadmap.sh/${slug}`;
+        const pct = r.progressPercent;
+        const color = roadmapColor(slug);
         return (
-          <div key={slug} className="bg-gray-800/40 border border-gray-800 rounded-lg p-3 group">
-            <div className="flex items-center justify-between mb-1.5">
-              <a
-                href={roadmapUrl}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="text-xs font-medium text-gray-200 hover:text-white transition-colors no-underline"
-              >
-                {getRoadmapEmoji(slug)} {r.displayName}
-              </a>
-              <span className="text-xs font-bold text-green-400">{r.progressPercent}%</span>
-            </div>
-            <div className="w-full bg-gray-700/50 rounded-full h-1.5 overflow-hidden">
-              <div
-                className="h-1.5 rounded-full transition-all duration-500"
-                style={{
-                  width: `${r.progressPercent}%`,
-                  background:
-                    r.progressPercent >= 75
-                      ? "#22c55e"
-                      : r.progressPercent >= 50
-                      ? "#eab308"
-                      : r.progressPercent >= 25
-                      ? "#f97316"
-                      : "#ef4444",
-                }}
-              />
-            </div>
-            <div className="flex justify-between mt-1">
-              <span className="text-[10px] text-gray-500 font-medium">{r.completed} done</span>
-              <span className="text-[10px] text-gray-500 font-medium">
-                {Math.max(0, r.total - r.completed)} left
+          <div key={slug}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+              <span style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 13, fontWeight: 600, color: "var(--rh-t1)", whiteSpace: "nowrap", minWidth: 0 }}>
+                <span style={{ width: 7, height: 7, borderRadius: 2, background: color, flexShrink: 0 }} />
+                {r.displayName}
+              </span>
+              <span style={{ fontFamily: "var(--rh-font-mono)", fontSize: 11.5, color: "var(--rh-t3)", whiteSpace: "nowrap", flexShrink: 0, paddingLeft: 8 }}>
+                <strong style={{ color: "var(--rh-t2)" }}>{r.completed}</strong>/{r.total} · {pct}%
               </span>
             </div>
-            {r.lastTopicName && (
-              <p className="text-[10px] text-gray-600 mt-1 truncate">
-                Last: {r.lastTopicName}
-              </p>
-            )}
+            <Bar value={r.completed} max={r.total} color={color} />
           </div>
         );
       })}
-
-      {/* Bulk commit */}
-      <button
-        onClick={handleBulkCommit}
-        disabled={bulking}
-        className="w-full flex items-center justify-center gap-2 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 text-gray-200 font-bold py-2.5 text-xs uppercase tracking-wider transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
-      >
-        {bulking ? "⏳ Committing..." : "⚡ Bulk Commit This Roadmap"}
-      </button>
-      {bulkStatus && (
-        <p className="text-[11px] text-center font-medium text-gray-400 animate-pulse">
-          {bulkStatus}
-        </p>
-      )}
     </div>
   );
 }
 
-// ========== Export buttons ==========
+// ---- Sync / queue status ----
+function SyncStatus() {
+  const [status, setStatus] = useState<CommitQueueStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
-function ExportButtons() {
-  const [exporting, setExporting] = useState<"notes" | "obsidian" | null>(null);
-
-  const handleExportNotes = () => {
-    setExporting("notes");
-    chrome.runtime.sendMessage(
-      { type: MSG.EXPORT_NOTES },
-      (resp: { success: boolean; markdown?: string; error?: string }) => {
-        setExporting(null);
-        if (resp?.success && resp.markdown) {
-          downloadMd(resp.markdown, `roadmaphub-export-${today()}.md`);
-        }
-      }
-    );
+  const refresh = () => {
+    chrome.runtime.sendMessage({ type: MSG.GET_COMMIT_QUEUE_STATUS }, (s: CommitQueueStatus) => { if (s) setStatus(s); });
   };
+  useEffect(() => { refresh(); const id = setInterval(refresh, 10000); return () => clearInterval(id); }, []);
 
-  const handleExportObsidian = () => {
-    setExporting("obsidian");
-    chrome.runtime.sendMessage(
-      { type: MSG.EXPORT_OBSIDIAN },
-      (resp: { success: boolean; markdown?: string; error?: string }) => {
-        setExporting(null);
-        if (resp?.success && resp.markdown) {
-          downloadMd(resp.markdown, `roadmaphub-obsidian-${today()}.md`);
-        }
-      }
-    );
-  };
+  if (!status) return null;
+  const lastSyncRecent = status.lastSuccessTimestamp > 0 && Date.now() - status.lastSuccessTimestamp < 86400000;
+  if (!status.pendingCount && !status.permanentFailures.length && lastSyncRecent) return null;
+
+  const lastSyncLabel = status.lastSuccessTimestamp > 0
+    ? new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
+        -Math.round((Date.now() - status.lastSuccessTimestamp) / 60000), "minute")
+    : "never";
+
+  function forceSync() {
+    setSyncing(true);
+    chrome.runtime.sendMessage({ type: MSG.FORCE_SYNC_REPO }, () => { setSyncing(false); refresh(); });
+  }
 
   return (
-    <div className="space-y-2">
-      <button
-        onClick={handleExportNotes}
-        disabled={!!exporting}
-        className="w-full flex items-center justify-center gap-2 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 text-gray-200 font-bold py-2.5 text-xs uppercase tracking-wider transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
-      >
-        {exporting === "notes" ? "⏳ Exporting..." : "📥 Export Notes (.md)"}
-      </button>
-      <button
-        onClick={handleExportObsidian}
-        disabled={!!exporting}
-        className="w-full flex items-center justify-center gap-2 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 text-gray-200 font-bold py-2.5 text-xs uppercase tracking-wider transition-all shadow-sm active:scale-[0.98] disabled:opacity-50"
-      >
-        {exporting === "obsidian" ? "⏳ Exporting..." : "🧠 Export for Obsidian (.md)"}
-      </button>
-    </div>
-  );
-}
-
-function today() {
-  return new Intl.DateTimeFormat("en-CA").format(new Date());
-}
-
-function downloadMd(markdown: string, filename: string) {
-  const blob = new Blob([markdown], { type: "text/markdown" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-// ========== Onboarding banner ==========
-
-function OnboardingBanner({ onDismiss }: { onDismiss: () => void }) {
-  return (
-    <div className="bg-gradient-to-r from-green-950/50 to-blue-950/50 border border-green-900/50 rounded-xl p-4 space-y-3">
-      <div className="flex items-start justify-between">
-        <p className="text-sm font-bold text-green-300">👋 Welcome to RoadmapHub!</p>
-        <button
-          onClick={onDismiss}
-          className="text-gray-500 hover:text-gray-300 text-xs font-bold ml-2"
-        >
-          ✕
-        </button>
+    <Section icon={Git} title="Sync status" right={
+      <Btn variant="ghost" size="sm" icon={syncing ? undefined : Sync} onClick={forceSync} disabled={syncing}>
+        {syncing ? <><Spinner /> Syncing</> : "Force sync"}
+      </Btn>
+    }>
+      <div style={{ display: "flex", gap: 8 }}>
+        {[
+          { label: "Pending", val: status.pendingCount, tone: status.pendingCount ? "var(--rh-warn)" : "var(--rh-t2)" },
+          { label: "Failed", val: status.permanentFailures.length, tone: status.permanentFailures.length ? "var(--rh-danger)" : "var(--rh-t2)" },
+        ].map((s) => (
+          <div key={s.label} style={{ flex: 1, padding: "9px 11px", background: "var(--rh-s2)", border: "1px solid var(--rh-line)", borderRadius: "var(--rh-r-md)" }}>
+            <div style={{ fontFamily: "var(--rh-font-mono)", fontSize: 20, fontWeight: 600, color: s.tone, lineHeight: 1 }}>{s.val}</div>
+            <div style={{ fontSize: 11, color: "var(--rh-t3)", marginTop: 3 }}>{s.label}</div>
+          </div>
+        ))}
+        <div style={{ flex: 1.4, padding: "9px 11px", background: "var(--rh-s2)", border: "1px solid var(--rh-line)", borderRadius: "var(--rh-r-md)" }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "var(--rh-t1)", lineHeight: 1.2 }}>{lastSyncLabel}</div>
+          <div style={{ fontSize: 11, color: "var(--rh-t3)", marginTop: 3 }}>Last sync</div>
+        </div>
       </div>
-      <ol className="text-[11px] text-gray-400 space-y-1.5 list-none">
-        <li className="flex gap-2">
-          <span className="text-green-400 font-bold">1.</span>
-          <span>Connect GitHub above to create your learning repo automatically.</span>
-        </li>
-        <li className="flex gap-2">
-          <span className="text-green-400 font-bold">2.</span>
-          <span>Open any topic on roadmap.sh — a panel will slide in when you mark it done.</span>
-        </li>
-        <li className="flex gap-2">
-          <span className="text-green-400 font-bold">3.</span>
-          <span>
-            Press <kbd className="px-1 py-0.5 bg-gray-800 rounded text-gray-200">D</kbd> or{" "}
-            <kbd className="px-1 py-0.5 bg-gray-800 rounded text-gray-200">Ctrl+Shift+D</kbd> to
-            trigger the panel manually.
+      {status.permanentFailures.map((f) => (
+        <div key={f.id} style={{ display: "flex", alignItems: "flex-start", gap: 9, marginTop: 9, padding: "9px 11px", borderRadius: "var(--rh-r-sm)", background: "var(--rh-danger-soft)", border: "1px solid rgba(251,93,93,0.25)" }}>
+          <Alert size={14} style={{ color: "var(--rh-danger)" }} />
+          <span style={{ fontSize: 12, color: "var(--rh-t1)", flex: 1 }}>
+            <strong style={{ fontFamily: "var(--rh-font-mono)" }}>{f.topicName}</strong>: {f.error}
           </span>
-        </li>
-        <li className="flex gap-2">
-          <span className="text-green-400 font-bold">4.</span>
-          <span>Use ⚡ Bulk Commit to catch up on topics you already finished.</span>
-        </li>
-      </ol>
+          <Btn variant="ghost" size="sm" icon={Retry} onClick={() => chrome.runtime.sendMessage({ type: "DISMISS_COMMIT_FAILURE", id: f.id }, refresh)}>Retry</Btn>
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+// ---- Export buttons ----
+function ExportButtons() {
+  const [exporting, setExporting] = useState<"notes"|"obsidian"|null>(null);
+
+  const today = () => new Intl.DateTimeFormat("en-CA").format(new Date());
+  const download = (markdown: string, filename: string) => {
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([markdown], { type: "text/markdown" })), download: filename });
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+
+  function exportNotes() {
+    setExporting("notes");
+    chrome.runtime.sendMessage({ type: MSG.EXPORT_NOTES }, (resp: { success: boolean; markdown?: string }) => {
+      setExporting(null);
+      if (resp?.success && resp.markdown) download(resp.markdown, `roadmaphub-export-${today()}.md`);
+    });
+  }
+  function exportObsidian() {
+    setExporting("obsidian");
+    chrome.runtime.sendMessage({ type: MSG.EXPORT_OBSIDIAN }, (resp: { success: boolean; markdown?: string }) => {
+      setExporting(null);
+      if (resp?.success && resp.markdown) download(resp.markdown, `roadmaphub-obsidian-${today()}.md`);
+    });
+  }
+
+  return (
+    <div style={{ display: "flex", gap: 8 }}>
+      <Btn variant="ghost" block icon={Notion} onClick={exportNotes} disabled={!!exporting}>
+        {exporting === "notes" ? <><Spinner /> Exporting…</> : "Notion"}
+      </Btn>
+      <Btn variant="ghost" block icon={Obsidian} onClick={exportObsidian} disabled={!!exporting}>
+        {exporting === "obsidian" ? <><Spinner /> Exporting…</> : "Obsidian"}
+      </Btn>
     </div>
   );
 }
 
-// ========== Main PopupApp ==========
+// ---- SRS review reminder ----
+function ReviewReminder() {
+  const [due, setDue] = useState<number | null>(null);
+  useEffect(() => {
+    chrome.runtime.sendMessage({ type: MSG.GET_DUE_REVIEWS }, (resp: { cards: any[] }) => {
+      if (resp?.cards) setDue(resp.cards.length);
+    });
+  }, []);
+  if (!due) return null;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 13px", borderRadius: "var(--rh-r-md)", background: "var(--rh-s2)", border: "1px solid var(--rh-line)" }}>
+      <Ring value={due} max={10} size={44} stroke={5} color="var(--rh-accent)">
+        <span style={{ fontFamily: "var(--rh-font-mono)", fontSize: 15, fontWeight: 600, color: "var(--rh-t1)" }}>{due}</span>
+      </Ring>
+      <div style={{ flex: 1 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: "var(--rh-t1)" }}>{due} topic{due !== 1 ? "s" : ""} due today</div>
+        <div style={{ fontSize: 12, color: "var(--rh-t2)", marginTop: 1 }}>Spaced repetition keeps recall sharp.</div>
+      </div>
+      <Btn variant="primary" size="sm" onClick={() => {}}>Review <ChevR size={13} /></Btn>
+    </div>
+  );
+}
+
+// ---- Bulk commit ----
+function BulkCommitBtn() {
+  const [bulking, setBulking] = useState(false);
+  const [msg, setMsg] = useState("");
+
+  async function handleBulkCommit() {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tabs[0]?.id || !tabs[0].url?.includes("roadmap.sh")) {
+      setMsg("Open a roadmap.sh page first."); setTimeout(() => setMsg(""), 3000); return;
+    }
+    setBulking(true); setMsg("Scanning…");
+    chrome.tabs.sendMessage(tabs[0].id!, { type: "GET_COMPLETED_TOPICS" }, (resp: { success: boolean; topics: any[] }) => {
+      if (!resp?.success || !resp.topics?.length) { setMsg("No completed topics found."); setBulking(false); setTimeout(() => setMsg(""), 3000); return; }
+      chrome.runtime.sendMessage({ type: MSG.BULK_COMMIT, payload: { topics: resp.topics } }, (res: { success: boolean; result?: BulkCommitResult; error?: string }) => {
+        setBulking(false);
+        if (res?.success && res.result) {
+          const r = res.result;
+          setMsg(r.committed > 0 ? `✓ Committed ${r.committed}${r.skipped ? `, skipped ${r.skipped}` : ""} topics` : "All topics already committed.");
+        } else { setMsg(res?.error || "Bulk commit failed."); }
+        setTimeout(() => setMsg(""), 5000);
+      });
+    });
+  }
+
+  return (
+    <div>
+      <Btn variant="ghost" block icon={Sync} onClick={handleBulkCommit} disabled={bulking}>
+        {bulking ? <><Spinner /> Committing…</> : "Bulk commit this roadmap"}
+      </Btn>
+      {msg && <p style={{ fontSize: 11.5, textAlign: "center", marginTop: 6, color: "var(--rh-t2)" }}>{msg}</p>}
+    </div>
+  );
+}
+
+// ======= Main PopupApp =======
 
 export function PopupApp() {
   const [authStatus, setAuthStatus] = useState<AuthStatus>({ isLoggedIn: false });
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState("");
-  const [syncStatus, setSyncStatus] = useState("");
-  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [streak, setStreak] = useState<StreakData | null>(null);
+  const [store, setStore] = useState<ProgressStore>({});
 
   useEffect(() => {
-    chrome.runtime.sendMessage({ type: MSG.GET_AUTH_STATUS }, (resp: AuthStatus) => {
-      setAuthStatus(resp);
-    });
-
-    // Show onboarding only on very first load (no auth yet)
-    chrome.storage.local.get(["onboarding_dismissed"], (r) => {
-      if (!r.onboarding_dismissed) setShowOnboarding(true);
-    });
+    chrome.runtime.sendMessage({ type: MSG.GET_AUTH_STATUS }, (resp: AuthStatus) => setAuthStatus(resp));
+    chrome.runtime.sendMessage({ type: MSG.GET_STREAK }, (data: StreakData) => { if (data) setStreak(data); });
+    chrome.storage.local.get(["roadmap_progress"], (r) => setStore(r.roadmap_progress || {}));
+    const listener = (ch: Record<string, chrome.storage.StorageChange>) => {
+      if (ch.roadmap_progress) setStore(ch.roadmap_progress.newValue || {});
+    };
+    chrome.storage.onChanged.addListener(listener);
+    return () => chrome.storage.onChanged.removeListener(listener);
   }, []);
 
-  const dismissOnboarding = () => {
-    setShowOnboarding(false);
-    chrome.storage.local.set({ onboarding_dismissed: true });
-  };
-
-  const handleConnect = () => {
-    setLoginLoading(true);
-    setLoginError("");
-    chrome.runtime.sendMessage(
-      { type: MSG.LOGIN_GITHUB },
-      (resp: { success: boolean; error?: string }) => {
-        setLoginLoading(false);
-        if (resp?.success) {
-          chrome.runtime.sendMessage({ type: MSG.GET_AUTH_STATUS }, (status: AuthStatus) => {
-            setAuthStatus(status);
-            dismissOnboarding();
-          });
-        } else {
-          setLoginError(resp?.error || "Connection failed. Please try again.");
-        }
-      }
-    );
-  };
-
-  const handleLogout = () => {
-    chrome.runtime.sendMessage({ type: MSG.LOGOUT_GITHUB }, () => {
-      setAuthStatus({ isLoggedIn: false });
+  function handleConnect() {
+    setLoginLoading(true); setLoginError("");
+    chrome.runtime.sendMessage({ type: MSG.LOGIN_GITHUB }, (resp: { success: boolean; error?: string }) => {
+      setLoginLoading(false);
+      if (resp?.success) chrome.runtime.sendMessage({ type: MSG.GET_AUTH_STATUS }, (s: AuthStatus) => setAuthStatus(s));
+      else setLoginError(resp?.error || "Connection failed. Please try again.");
     });
-  };
+  }
 
-  const handleSyncProgress = async () => {
-    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tabs[0]?.id && tabs[0].url?.includes("roadmap.sh")) {
-      chrome.tabs.sendMessage(tabs[0].id, { type: "TRIGGER_SYNC" });
-      setSyncStatus("✅ Synced!");
-      setTimeout(() => setSyncStatus(""), 2500);
-    } else {
-      setSyncStatus("⚠️ Open roadmap.sh to sync.");
-      setTimeout(() => setSyncStatus(""), 2500);
-    }
-  };
-
-  const handleGitHubSync = () => {
-    setSyncStatus("Syncing from GitHub...");
-    chrome.runtime.sendMessage(
-      { type: MSG.SYNC_FROM_GITHUB },
-      (resp: { success: boolean; synced?: number; error?: string }) => {
-        if (resp?.success) {
-          setSyncStatus(`✅ Synced ${resp.synced || 0} topics from GitHub!`);
-        } else {
-          setSyncStatus(`❌ ${resp?.error || "Sync failed."}`);
-        }
-        setTimeout(() => setSyncStatus(""), 3500);
-      }
-    );
-  };
-
-  const openSettings = () => {
-    chrome.runtime.openOptionsPage();
-  };
+  function handleLogout() {
+    chrome.runtime.sendMessage({ type: MSG.LOGOUT_GITHUB }, () => setAuthStatus({ isLoggedIn: false }));
+  }
 
   return (
-    <div className="w-[380px] bg-gray-950 text-gray-100 flex flex-col shadow-2xl overflow-hidden">
-      {/* Header */}
-      <div className="px-5 py-4 border-b border-gray-900 bg-gray-950/50 backdrop-blur-md sticky top-0 z-10">
-        <div className="flex items-center justify-between">
-          <h1 className="text-xl font-bold bg-gradient-to-r from-green-400 to-blue-500 bg-clip-text text-transparent inline-block">
-            🗺️ RoadmapHub
-          </h1>
-          <button
-            onClick={openSettings}
-            className="text-gray-500 hover:text-gray-300 text-sm transition-colors"
-            title="Settings"
-          >
-            ⚙️
-          </button>
+    <div style={{
+      width: 380, background: "var(--rh-s1)", color: "var(--rh-t1)",
+      fontFamily: "var(--rh-font-ui)", display: "flex", flexDirection: "column",
+      maxHeight: 640, boxShadow: "var(--rh-shadow-pop)",
+      WebkitFontSmoothing: "antialiased",
+    }}>
+      {/* ---- header ---- */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 16px", borderBottom: "1px solid var(--rh-line)", background: "var(--rh-s1)", flexShrink: 0 }}>
+        <Logo size={26} />
+        <div style={{ flex: 1, lineHeight: 1.2 }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: "var(--rh-t1)", letterSpacing: "-0.01em" }}>RoadmapHub</div>
         </div>
-        <p className="text-xs text-gray-500 mt-0.5 font-medium">
-          Automate your roadmap.sh progress tracking.
-        </p>
-      </div>
 
-      <div className="flex-1 overflow-y-auto max-h-[560px] px-5 py-5 space-y-6 scroll-smooth">
-        {/* Onboarding */}
-        {showOnboarding && <OnboardingBanner onDismiss={dismissOnboarding} />}
-
-        {/* Token health warning */}
-        {authStatus.isLoggedIn && <TokenHealthBanner onReconnect={handleConnect} />}
-
-        {/* Historical import (fresh install only) */}
-        {authStatus.isLoggedIn && <HistoricalImportBanner />}
-
-        {/* GitHub Status */}
-        <section>
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-[11px] font-bold text-gray-400 uppercase tracking-[0.1em]">
-              GitHub Status
-            </h2>
-            {syncStatus && (
-              <span className="text-[10px] font-bold text-green-400 animate-pulse">
-                {syncStatus}
-              </span>
+        {authStatus.isLoggedIn && (
+          <div style={{ display: "flex", alignItems: "center", gap: 7, padding: "3px 4px 3px 10px", borderRadius: 99, background: "var(--rh-s3)", border: "1px solid var(--rh-line)" }}>
+            <GitHub size={13} style={{ color: "var(--rh-t2)" }} />
+            <span style={{ fontFamily: "var(--rh-font-mono)", fontSize: 11.5, color: "var(--rh-t2)", fontWeight: 600 }}>{authStatus.username}</span>
+            {authStatus.avatarUrl && (
+              <img src={authStatus.avatarUrl} alt="" style={{ width: 22, height: 22, borderRadius: "50%" }} />
             )}
           </div>
-
-          {authStatus.isLoggedIn ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between bg-gray-900/40 border border-gray-800 rounded-xl px-4 py-3">
-                <div className="flex items-center gap-3">
-                  {authStatus.avatarUrl && (
-                    <div className="relative">
-                      <img
-                        src={authStatus.avatarUrl}
-                        alt="avatar"
-                        className="w-9 h-9 rounded-full ring-2 ring-gray-900"
-                      />
-                      <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-500 border-2 border-gray-950 rounded-full" />
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-sm font-bold text-white leading-tight">
-                      {authStatus.username}
-                    </p>
-                    <p className="text-[11px] text-gray-500 font-medium">Connected to GitHub</p>
-                  </div>
-                </div>
-                <button
-                  onClick={handleLogout}
-                  className="text-[10px] font-bold text-gray-500 hover:text-red-400 uppercase tracking-wider transition-colors"
-                >
-                  Sign Out
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={handleSyncProgress}
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 text-gray-200 font-bold py-2.5 text-[10px] uppercase tracking-wider transition-all active:scale-[0.98]"
-                >
-                  📊 Sync Page
-                </button>
-                <button
-                  onClick={handleGitHubSync}
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-gray-900 hover:bg-gray-800 border border-gray-800 hover:border-gray-700 text-gray-200 font-bold py-2.5 text-[10px] uppercase tracking-wider transition-all active:scale-[0.98]"
-                  title="Recover committed topics after reinstall"
-                >
-                  🔄 Sync GitHub
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {loginError && (
-                <div className="rounded-xl bg-red-950/30 border border-red-900/50 p-3 text-[11px] text-red-400 font-medium">
-                  {loginError}
-                </div>
-              )}
-              <button
-                onClick={handleConnect}
-                disabled={loginLoading}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-gray-100 disabled:opacity-50 text-gray-950 font-bold py-3.5 text-sm transition-all shadow-xl active:scale-[0.98]"
-              >
-                {loginLoading ? (
-                  <>
-                    <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                    </svg>
-                    Signing In...
-                  </>
-                ) : (
-                  <>
-                    <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
-                      <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z" />
-                    </svg>
-                    Connect GitHub
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* Streak */}
-        {authStatus.isLoggedIn && (
-          <section>
-            <StreakWidget />
-          </section>
         )}
 
-        {/* Progress */}
-        <section>
-          <h2 className="text-[11px] font-bold text-gray-400 uppercase tracking-[0.1em] mb-3">
-            🚀 Your Progress
-          </h2>
-          <ProgressSection />
-        </section>
+        <button onClick={() => chrome.runtime.openOptionsPage()} style={{ display: "grid", placeItems: "center", width: 32, height: 32, borderRadius: "var(--rh-r-sm)", background: "none", border: "none", color: "var(--rh-t2)", cursor: "pointer" }}>
+          <Settings size={17} />
+        </button>
+      </div>
 
-        {/* Queue status (only shown when there's something to report) */}
-        {authStatus.isLoggedIn && <QueueStatusSection />}
+      {/* ---- scrollable body ---- */}
+      <div style={{ overflowY: "auto", flex: 1 }}>
 
-        {/* Export */}
+        {/* token health warning */}
+        {authStatus.isLoggedIn && <TokenHealthBanner onReconnect={handleConnect} />}
+
+        {/* historical import */}
+        {authStatus.isLoggedIn && <HistoricalImportBanner />}
+
+        {/* not connected */}
+        {!authStatus.isLoggedIn && (
+          <div style={{ padding: 24 }}>
+            {loginError && (
+              <div style={{ padding: "10px 12px", borderRadius: "var(--rh-r-sm)", background: "var(--rh-danger-soft)", border: "1px solid rgba(251,93,93,0.35)", fontSize: 12, color: "var(--rh-danger)", marginBottom: 16 }}>
+                {loginError}
+              </div>
+            )}
+            <p style={{ fontSize: 13, color: "var(--rh-t2)", lineHeight: 1.55, marginBottom: 20 }}>
+              Connect GitHub to start auto-committing your roadmap.sh learning progress.
+            </p>
+            <Btn variant="primary" block icon={loginLoading ? undefined : GitHub} onClick={handleConnect} disabled={loginLoading}>
+              {loginLoading ? <><Spinner /> Signing in…</> : "Connect GitHub"}
+            </Btn>
+            <div style={{ marginTop: 20, padding: 14, background: "var(--rh-s3)", borderRadius: "var(--rh-r-md)", border: "1px solid var(--rh-line)" }}>
+              <p style={{ fontSize: 11.5, fontWeight: 600, color: "var(--rh-t2)", marginBottom: 10 }}>Quick start</p>
+              <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+                {["Connect GitHub above to create your learning repo.", "Mark any topic done on roadmap.sh — a panel slides in.", "Press D or Ctrl+Shift+D to trigger the panel manually."].map((step, i) => (
+                  <li key={i} style={{ display: "flex", gap: 9, fontSize: 12, color: "var(--rh-t3)", lineHeight: 1.5 }}>
+                    <span style={{ fontFamily: "var(--rh-font-mono)", width: 18, height: 18, borderRadius: "50%", background: "var(--rh-accent-soft)", color: "var(--rh-accent-ink)", display: "grid", placeItems: "center", fontSize: 11, fontWeight: 700, flexShrink: 0 }}>{i + 1}</span>
+                    {step}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+        )}
+
+        {/* streak hero */}
+        {authStatus.isLoggedIn && streak && streak.currentStreak > 0 && (
+          <StreakHero streak={streak} />
+        )}
+
+        {/* roadmap progress */}
         {authStatus.isLoggedIn && (
-          <section>
+          <Section icon={Layers} title="Roadmaps">
+            <RoadmapList store={store} />
+            <div style={{ marginTop: 12 }}>
+              <BulkCommitBtn />
+            </div>
+          </Section>
+        )}
+
+        {/* sync status (only when there's something to report) */}
+        {authStatus.isLoggedIn && <SyncStatus />}
+
+        {/* review */}
+        {authStatus.isLoggedIn && (
+          <Section icon={Brain} title="Review">
+            <ReviewReminder />
+          </Section>
+        )}
+
+        {/* exports */}
+        {authStatus.isLoggedIn && (
+          <Section icon={Download} title="Export" last>
             <ExportButtons />
-          </section>
+          </Section>
         )}
-
-        {/* Tips */}
-        <section className="bg-gray-900/30 border border-gray-900 rounded-xl p-4">
-          <h2 className="text-[11px] font-bold text-gray-400 uppercase tracking-[0.1em] mb-3">
-            Quick Tips
-          </h2>
-          <ul className="text-[11px] text-gray-500 space-y-2 font-medium">
-            <li className="flex gap-2">
-              <span className="text-gray-400">1.</span>
-              <span>
-                Press{" "}
-                <kbd className="px-1 py-0.5 bg-gray-800 rounded text-gray-200 text-[10px]">D</kbd>{" "}
-                on any open topic to trigger the commit panel.
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span className="text-gray-400">2.</span>
-              <span>
-                Use <strong className="text-gray-400">⚡ Bulk Commit</strong> on a roadmap page to
-                catch up on topics you already completed.
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span className="text-gray-400">3.</span>
-              <span>
-                Use <strong className="text-gray-400">🔄 Sync GitHub</strong> to recover your
-                history after reinstalling the extension.
-              </span>
-            </li>
-            <li className="flex gap-2">
-              <span className="text-gray-400">4.</span>
-              <span>
-                Click ⚙️ to open settings and customize your repo name, commit format, and more.
-              </span>
-            </li>
-          </ul>
-        </section>
       </div>
 
-      <div className="px-5 py-3 border-t border-gray-900 bg-gray-950/80 text-center">
-        <p className="text-[10px] text-gray-600 font-bold tracking-wider">
-          ROADMAPHUB v2.1.0 &nbsp;·&nbsp; SECURE & OFFLINE-FIRST
-        </p>
-      </div>
+      {/* ---- footer ---- */}
+      <button onClick={() => chrome.runtime.openOptionsPage()} style={{ display: "flex", alignItems: "center", gap: 8, padding: "11px 16px", borderTop: "1px solid var(--rh-line)", borderLeft: "none", borderRight: "none", borderBottom: "none", background: "var(--rh-s1)", color: "var(--rh-t2)", fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "var(--rh-font-ui)", flexShrink: 0 }}>
+        <Settings size={15} /> All settings <div style={{ flex: 1 }} /> <ChevR size={15} />
+      </button>
+
+      {/* inject keyframes for this shadow context */}
+      <style>{`
+        @keyframes rh-rise { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+        @keyframes rh-pop-in { 0%{transform:scale(.86)} 60%{transform:scale(1.04)} 100%{transform:scale(1)} }
+        @keyframes rh-flicker { 0%,100%{transform:scale(1) rotate(-1deg);opacity:1} 50%{transform:scale(1.06,.97) rotate(1.5deg);opacity:.92} }
+        @keyframes rh-spin { to{transform:rotate(360deg)} }
+        body, #popup-root { background: var(--rh-s1); font-family: var(--rh-font-ui); }
+      `}</style>
     </div>
   );
 }

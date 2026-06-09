@@ -1,1 +1,80 @@
 @import "tailwindcss";
+
+/* ============================================================
+   RoadmapHUB — Design Tokens (shared across popup + options)
+   ============================================================ */
+:root {
+  --rh-font-ui: 'Space Grotesk', system-ui, sans-serif;
+  --rh-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* accent */
+  --rh-accent: #3b82f6;
+  --rh-accent-soft: rgba(59,130,246,0.15);
+  --rh-accent-line: rgba(59,130,246,0.38);
+  --rh-accent-ink: #93c5fd;
+
+  /* dark surfaces */
+  --rh-bg:  #07090e;
+  --rh-s0:  #0d1117;
+  --rh-s1:  #11161f;
+  --rh-s2:  #161c26;
+  --rh-s3:  #1d2530;
+  --rh-s-h: #232c39;
+
+  /* borders */
+  --rh-line:   rgba(255,255,255,0.085);
+  --rh-line-2: rgba(255,255,255,0.15);
+  --rh-line-3: rgba(255,255,255,0.26);
+
+  /* text */
+  --rh-t1: #e9eef6;
+  --rh-t2: #98a4b4;
+  --rh-t3: #646f7e;
+
+  /* semantic */
+  --rh-success:      #34d27b;
+  --rh-success-soft: rgba(52,210,123,0.14);
+  --rh-warn:         #f5b545;
+  --rh-warn-soft:    rgba(245,181,69,0.14);
+  --rh-danger:       #fb5d5d;
+  --rh-danger-soft:  rgba(251,93,93,0.14);
+
+  /* flame */
+  --rh-flame-1: #ffc24b;
+  --rh-flame-2: #ff7a2f;
+  --rh-flame-3: #ff4d4d;
+
+  /* radii */
+  --rh-r-xs: 5px;  --rh-r-sm: 7px;
+  --rh-r-md: 10px; --rh-r-lg: 14px;
+
+  /* shadows */
+  --rh-shadow-pop:  0 1px 0 rgba(255,255,255,.04) inset, 0 18px 50px -12px rgba(0,0,0,.7), 0 0 0 1px rgba(0,0,0,.4);
+  --rh-shadow-card: 0 1px 0 rgba(255,255,255,.03) inset, 0 12px 32px -16px rgba(0,0,0,.6);
+}
+
+/* light theme (options page) */
+.rh-light {
+  --rh-bg:   #eceef2;
+  --rh-s0:   #f5f6f8;
+  --rh-s1:   #ffffff;
+  --rh-s2:   #ffffff;
+  --rh-s3:   #f1f3f6;
+  --rh-s-h:  #e9ecf1;
+  --rh-line:   #e4e8ee;
+  --rh-line-2: #d3d9e2;
+  --rh-line-3: #b8c0cd;
+  --rh-t1: #161b22;
+  --rh-t2: #5a6573;
+  --rh-t3: #8a93a1;
+  --rh-shadow-card: 0 1px 2px rgba(16,24,40,.04), 0 10px 30px -18px rgba(16,24,40,.22);
+}
+
+/* keyframes */
+@keyframes rh-rise   { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+@keyframes rh-pop-in { 0%{transform:scale(.86)} 60%{transform:scale(1.04)} 100%{transform:scale(1)} }
+@keyframes rh-flicker{ 0%,100%{transform:scale(1) rotate(-1deg);opacity:1} 50%{transform:scale(1.06,.97) rotate(1.5deg);opacity:.92} }
+@keyframes rh-spin   { to{transform:rotate(360deg)} }
+@keyframes rh-confetti-fall { 0%{transform:translateY(-10px) rotate(0);opacity:1} 100%{transform:translateY(140px) rotate(320deg);opacity:0} }
+@keyframes rh-slide-in { from{transform:translateX(100%)} to{transform:translateX(0)} }
+@keyframes rh-fade-in  { from{opacity:0} to{opacity:1} }

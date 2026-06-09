@@ -110,8 +110,44 @@ function showPanel(topic: TopicMetadata) {
     document.body.appendChild(container);
 
     const shadow = container.attachShadow({ mode: "open" });
+
+    // Inject Google Fonts so Space Grotesk + JetBrains Mono load inside the shadow root
+    const fontLink = document.createElement("link");
+    fontLink.rel = "stylesheet";
+    fontLink.href = "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap";
+    shadow.appendChild(fontLink);
+
     const style = document.createElement("style");
-    style.textContent = `:host { all: initial; font-family: sans-serif; } #mount { position: fixed; z-index: 999999; }`;
+    style.textContent = `
+      :host { all: initial; }
+      #mount { position: fixed; z-index: 2147483647; }
+      :host {
+        --rh-font-ui: 'Space Grotesk', system-ui, sans-serif;
+        --rh-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+        --rh-accent: #3b82f6;
+        --rh-accent-soft: rgba(59,130,246,0.15);
+        --rh-accent-line: rgba(59,130,246,0.38);
+        --rh-accent-ink: #93c5fd;
+        --rh-bg: #07090e; --rh-s0: #0d1117; --rh-s1: #11161f;
+        --rh-s2: #161c26; --rh-s3: #1d2530; --rh-s-h: #232c39;
+        --rh-line: rgba(255,255,255,0.085);
+        --rh-line-2: rgba(255,255,255,0.15);
+        --rh-line-3: rgba(255,255,255,0.26);
+        --rh-t1: #e9eef6; --rh-t2: #98a4b4; --rh-t3: #646f7e;
+        --rh-success: #34d27b; --rh-success-soft: rgba(52,210,123,0.14);
+        --rh-warn: #f5b545; --rh-warn-soft: rgba(245,181,69,0.14);
+        --rh-danger: #fb5d5d; --rh-danger-soft: rgba(251,93,93,0.14);
+        --rh-flame-1: #ffc24b; --rh-flame-2: #ff7a2f; --rh-flame-3: #ff4d4d;
+        --rh-r-xs: 5px; --rh-r-sm: 7px; --rh-r-md: 10px; --rh-r-lg: 14px;
+        --rh-shadow-pop: 0 1px 0 rgba(255,255,255,.04) inset, 0 18px 50px -12px rgba(0,0,0,.7), 0 0 0 1px rgba(0,0,0,.4);
+      }
+      @keyframes rh-rise { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+      @keyframes rh-pop-in { 0%{transform:scale(.86)} 60%{transform:scale(1.04)} 100%{transform:scale(1)} }
+      @keyframes rh-panel-in { 0%{transform:translateY(14px) scale(.985)} 100%{transform:translateY(0) scale(1)} }
+      @keyframes rh-flicker { 0%,100%{transform:scale(1) rotate(-1deg);opacity:1} 50%{transform:scale(1.06,.97) rotate(1.5deg);opacity:.92} }
+      @keyframes rh-spin { to{transform:rotate(360deg)} }
+      @keyframes rh-confetti-fall { 0%{transform:translateY(-10px) rotate(0);opacity:1} 100%{transform:translateY(140px) rotate(320deg);opacity:0} }
+    `;
     shadow.appendChild(style);
 
     const mountPoint = document.createElement("div");
